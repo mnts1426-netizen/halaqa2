@@ -197,10 +197,6 @@ window.logTeacherActivity = function (
     saveToCloud("teacherLogs", newLog.id, newLog);
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
-  try {
-    const storageKey = window.LOCAL_STORAGE_KEY || "HALAQAT_DATA_STORAGE_V1";
-    localStorage.setItem(storageKey, JSON.stringify(window.appStore));
-  } catch (e) {}
 
   if (typeof renderTeacherLogsTable === "function") renderTeacherLogsTable();
 };
@@ -296,18 +292,33 @@ window.handleLoginFormSubmit = function (e) {
   ) {
     const adminUser = (window.appStore?.users || []).find(
       (u) =>
-        u.username === "123456" ||
-        u.username === "admin" ||
-        u.role === window.ROLES.ADMIN,
-    ) || {
-      id: "u_admin_main",
-      name: "صالح ال ناشع",
-      role: window.ROLES.ADMIN,
-      username: userVal,
-      pass: "1234",
-      phone: "0500000000",
-      createdAt: Date.now(),
-    };
+        !u._localSeed &&
+        (u.username === "123456" ||
+          u.username === "admin" ||
+          u.role === window.ROLES.ADMIN),
+    );
+
+    // جهاز بياناته غير موثوقة (جديد أو جوال ولي أمر) أو لا يوجد فيه إلا الحساب الافتراضي:
+    // يُتحقق من الحساب في الخادم نفسه، ولا يُقبل الرقم الافتراضي 1234
+    if (
+      typeof verifyPrivilegedLogin === "function" &&
+      (!adminUser ||
+        (typeof isFullDataTrusted === "function" && !isFullDataTrusted()))
+    ) {
+      verifyPrivilegedLogin("admin", userVal, passVal).then((res) => {
+        if (res.ok) doLogin(res.user, false);
+        else if (res.reason === "offline")
+          alert(
+            "📶 تعذّر التحقق من حساب المدير الآن. تأكد من اتصال الإنترنت ثم أعد المحاولة.",
+          );
+        else alert("❌ الرقم السري للمدير غير صحيح!");
+      });
+      return false;
+    }
+    if (!adminUser) {
+      alert("❌ الرقم السري للمدير غير صحيح!");
+      return false;
+    }
 
     const expectedAdminPass = adminUser.pass || "1234";
     if (passVal !== expectedAdminPass) {
@@ -322,15 +333,31 @@ window.handleLoginFormSubmit = function (e) {
   // 2. حساب شاشة التميز الأسبوعي
   if (userVal === "121212") {
     const screenUser = (window.appStore?.users || []).find(
-      (u) => u.username === "121212" && u.role === window.ROLES.SCREEN,
-    ) || {
-      id: "u_screen_fixed",
-      name: "التميز الأسبوعي",
-      role: window.ROLES.SCREEN,
-      username: "121212",
-      pass: "1234",
-      createdAt: Date.now(),
-    };
+      (u) =>
+        !u._localSeed &&
+        u.username === "121212" &&
+        u.role === window.ROLES.SCREEN,
+    );
+
+    if (
+      typeof verifyPrivilegedLogin === "function" &&
+      (!screenUser ||
+        (typeof isFullDataTrusted === "function" && !isFullDataTrusted()))
+    ) {
+      verifyPrivilegedLogin("screen", userVal, passVal).then((res) => {
+        if (res.ok) doLogin(res.user, false);
+        else if (res.reason === "offline")
+          alert(
+            "📶 تعذّر التحقق من حساب الشاشة الآن. تأكد من اتصال الإنترنت ثم أعد المحاولة.",
+          );
+        else alert("❌ الرقم السري لشاشة التميز غير صحيح!");
+      });
+      return false;
+    }
+    if (!screenUser) {
+      alert("❌ الرقم السري لشاشة التميز غير صحيح!");
+      return false;
+    }
 
     const expectedScreenPass = screenUser.pass || "1234";
     if (passVal !== expectedScreenPass) {
@@ -451,10 +478,48 @@ window.handleLoginFormSubmit = function (e) {
   }
 
   // 5. حسابات المستخدمين العامة
+  // الحساب الاحتياطي المحلي (1234) لا يُقبل من هنا أبداً، والمدير والشاشة لا يدخلان من هنا إلا
+  // بالتحقق نفسه المستعمل في طريقهما (من الخادم إن لم تكن بيانات الجهاز كاملة وموثوقة)
   const users = window.appStore?.users || [];
   const foundUser = users.find(
-    (u) => u.username === userVal || u.phone === userVal || u.id === userVal,
+    (u) =>
+      u &&
+      !u._localSeed &&
+      (u.username === userVal || u.phone === userVal || u.id === userVal),
   );
+
+  if (
+    foundUser &&
+    (foundUser.role === window.ROLES.ADMIN ||
+      foundUser.role === window.ROLES.SCREEN)
+  ) {
+    const kind = foundUser.role === window.ROLES.ADMIN ? "admin" : "screen";
+    const trusted =
+      typeof isFullDataTrusted === "function" && isFullDataTrusted();
+    if (trusted && foundUser.pass) {
+      if (passVal !== String(foundUser.pass)) {
+        alert("❌ الرقم السري غير صحيح!");
+        return false;
+      }
+      doLogin(foundUser, false);
+      return false;
+    }
+    if (typeof verifyPrivilegedLogin !== "function") {
+      alert("❌ الرقم السري غير صحيح!");
+      return false;
+    }
+    verifyPrivilegedLogin(kind, String(foundUser.username || ""), passVal).then(
+      (res) => {
+        if (res.ok) doLogin(res.user, false);
+        else if (res.reason === "offline")
+          alert(
+            "📶 تعذّر التحقق من الحساب الآن. تأكد من اتصال الإنترنت ثم أعد المحاولة.",
+          );
+        else alert("❌ الرقم السري غير صحيح!");
+      },
+    );
+    return false;
+  }
 
   if (foundUser) {
     const expectedPass =
@@ -590,8 +655,8 @@ window.updateSidebarUserAvatar = function (user) {
   const avatarEl = document.getElementById("current-user-avatar");
   if (!avatarEl) return;
 
-  if (user && user.photoURL) {
-    avatarEl.innerHTML = `<img src="${user.photoURL}" alt="صورة الحساب" style="width:100%; height:100%; object-fit:cover; border-radius:50%;">`;
+  if (user && safeImageDataUrl(user.photoURL)) {
+    avatarEl.innerHTML = `<img src="${escapeHtml(safeImageDataUrl(user.photoURL))}" alt="صورة الحساب" style="width:100%; height:100%; object-fit:cover; border-radius:50%;">`;
   } else {
     avatarEl.innerHTML = "";
     avatarEl.textContent = user && user.name ? user.name.charAt(0) : "ص";
@@ -711,11 +776,17 @@ window.handleSaveMyProfile = function (e) {
       u.username === user.username,
   );
 
+  // تُرسل الصورة وكلمة المرور فقط (لا السجل كاملاً): نسخة الجوال قد تكون قديمة فكانت تُرجع
+  // أرشفة المدير للطالب أو نقله لحلقة أخرى. ولا يتغيّر ختم وقت النسخة المحلية حتى تصلها
+  // تعديلات المدير الأحدث
+  const partialOpts = { keepLocalStamp: true };
   if (userRec) {
     if (newPass) userRec.pass = newPass;
     userRec.photoURL = newPhotoURL || null;
+    const userPatch = { id: userRec.id, photoURL: userRec.photoURL };
+    if (newPass) userPatch.pass = newPass;
     if (typeof saveToCloud === "function")
-      saveToCloud("users", userRec.id, userRec);
+      saveToCloud("users", userRec.id, userPatch, false, partialOpts);
   }
 
   if (user.role === window.ROLES.STUDENT) {
@@ -723,7 +794,13 @@ window.handleSaveMyProfile = function (e) {
     if (stu) {
       stu.photoURL = newPhotoURL || null;
       if (typeof saveToCloud === "function")
-        saveToCloud("students", stu.id, stu);
+        saveToCloud(
+          "students",
+          stu.id,
+          { id: stu.id, photoURL: stu.photoURL },
+          false,
+          partialOpts,
+        );
     }
   } else if (user.role === window.ROLES.TEACHER) {
     const teach = (window.appStore?.teachers || []).find(
@@ -732,7 +809,13 @@ window.handleSaveMyProfile = function (e) {
     if (teach) {
       teach.photoURL = newPhotoURL || null;
       if (typeof saveToCloud === "function")
-        saveToCloud("teachers", teach.id, teach);
+        saveToCloud(
+          "teachers",
+          teach.id,
+          { id: teach.id, photoURL: teach.photoURL },
+          false,
+          partialOpts,
+        );
     }
   }
 
@@ -785,10 +868,13 @@ window.doLogin = function (user, isAutoSession = false) {
       // يُرسل وقت آخر دخول فقط (وليس السجل كاملاً) حتى لا تُكتب نسخة الجهاز القديمة فوق تعديل
       // أحدث أجراه المدير على السجل نفسه
       if (typeof saveToCloud === "function")
-        saveToCloud("teachers", teacherObj.id, {
-          id: teacherObj.id,
-          lastLogin: loginTimestampStr,
-        });
+        saveToCloud(
+          "teachers",
+          teacherObj.id,
+          { id: teacherObj.id, lastLogin: loginTimestampStr },
+          false,
+          { keepLocalStamp: true },
+        );
     }
     user.lastLogin = loginTimestampStr;
 
@@ -810,10 +896,13 @@ window.doLogin = function (user, isAutoSession = false) {
     if (stuObj) {
       stuObj.lastLogin = loginTimestampStr;
       if (typeof saveToCloud === "function")
-        saveToCloud("students", stuObj.id, {
-          id: stuObj.id,
-          lastLogin: loginTimestampStr,
-        });
+        saveToCloud(
+          "students",
+          stuObj.id,
+          { id: stuObj.id, lastLogin: loginTimestampStr },
+          false,
+          { keepLocalStamp: true },
+        );
     }
     user.lastLogin = loginTimestampStr;
   }
@@ -824,13 +913,16 @@ window.doLogin = function (user, isAutoSession = false) {
       (user.userId && u.id === user.userId) ||
       u.username === user.username,
   );
-  if (userRec) {
+  if (userRec && !userRec._localSeed) {
     userRec.lastLogin = loginTimestampStr;
     if (typeof saveToCloud === "function")
-      saveToCloud("users", userRec.id, {
-        id: userRec.id,
-        lastLogin: loginTimestampStr,
-      });
+      saveToCloud(
+        "users",
+        userRec.id,
+        { id: userRec.id, lastLogin: loginTimestampStr },
+        false,
+        { keepLocalStamp: true },
+      );
   }
 
   try {
@@ -839,31 +931,13 @@ window.doLogin = function (user, isAutoSession = false) {
       localStorage.setItem("HALAQAT_SESSION_TIME", Date.now().toString());
     }
     if (typeof saveLocalStore === "function") saveLocalStore();
-    const storageKey = window.LOCAL_STORAGE_KEY || "HALAQAT_DATA_STORAGE_V1";
-    localStorage.setItem(storageKey, JSON.stringify(window.appStore));
   } catch (e) {
     console.warn(e);
   }
 
-  // مؤقت الخروج التلقائي الصارم بعد ساعتين (7,200,000 مللي ثانية) - ما عدا حساب شاشة
-  // العرض: لا يخرج إلا بلمسة على الشاشة
+  // لا خروج تلقائي بعد مدة (بقرار الإدارة): يبقى المستخدم داخلاً حتى يضغط "تسجيل الخروج"
+  // بنفسه. على الأجهزة المشتركة يجب الضغط على "خروج" يدوياً
   if (window.autoLogoutTimer) clearTimeout(window.autoLogoutTimer);
-  if (user.role !== window.ROLES.SCREEN) {
-    const sessionStartTime = parseInt(
-      localStorage.getItem("HALAQAT_SESSION_TIME") || Date.now().toString(),
-      10,
-    );
-    const elapsed = Date.now() - sessionStartTime;
-    const twoHoursMs = 2 * 60 * 60 * 1000;
-    const remaining = Math.max(0, twoHoursMs - elapsed);
-
-    window.autoLogoutTimer = setTimeout(() => {
-      alert(
-        "⚠️ انتهت جلستك الحالية (مرت ساعتان). تم تسجيل الخروج تلقائياً لأسباب أمنية.",
-      );
-      handleLogout();
-    }, remaining);
-  }
 
   const loginView = document.getElementById("view-login");
   const stuLoginView = document.getElementById("view-student-login");
@@ -914,6 +988,9 @@ window.doLogin = function (user, isAutoSession = false) {
 
   // الطالب/ولي الأمر: تحميل بيانات الطالب فقط. المدير/المعلم: التحديث اللحظي بين الأجوال
   if (typeof startLiveUpdatesForUser === "function") startLiveUpdatesForUser(user);
+  if (typeof updateDataLoadingOverlay === "function") updateDataLoadingOverlay();
+  if (typeof updatePendingWritesIndicator === "function")
+    updatePendingWritesIndicator();
 };
 
 // حساب الشاشة: عند الدخول يُطلب ملء الشاشة فوراً (تنجح مباشرة بعد ضغط زر الدخول). وإن رفضها
@@ -1302,24 +1379,10 @@ function syncHeaderDateTime() {
 
 // فحص الجلسة وتوثيق آخر دخول
 function checkSavedSession() {
+  // الجلسة المحفوظة لا تنتهي بمرور الوقت (لا خروج تلقائي)، وتنتهي فقط بتسجيل الخروج
   const savedUserStr = localStorage.getItem("HALAQAT_SESSION_USER");
-  const sessionTime = parseInt(
-    localStorage.getItem("HALAQAT_SESSION_TIME") || "0",
-    10,
-  );
-  const twoHoursMs = 2 * 60 * 60 * 1000;
 
   if (savedUserStr) {
-    let savedIsScreen = false;
-    try {
-      savedIsScreen = JSON.parse(savedUserStr).role === window.ROLES.SCREEN;
-    } catch (e) {}
-    if (!savedIsScreen && sessionTime && Date.now() - sessionTime > twoHoursMs) {
-      localStorage.removeItem("HALAQAT_SESSION_USER");
-      localStorage.removeItem("HALAQAT_SESSION_TIME");
-      showMainLoginView();
-      return;
-    }
     try {
       const user = JSON.parse(savedUserStr);
       // حساب أُوقف بعد دخول صاحبه: لا تُستعاد جلسته
@@ -1431,7 +1494,9 @@ window.handleTeacherSelfCheckIn = function () {
 
   const attId =
     user.role === window.ROLES.ADMIN ? "admin_main" : user.teacherId || user.id;
-  const todayStr = new Date().toISOString().split("T")[0];
+  // تاريخ اليوم بالتوقيت المحلي (يعتمد عليه مسير الرواتب)
+  const nowD = new Date();
+  const todayStr = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}-${String(nowD.getDate()).padStart(2, "0")}`;
   const nowTime = new Date().toLocaleTimeString("ar-SA", {
     hour: "2-digit",
     minute: "2-digit",
@@ -1445,6 +1510,19 @@ window.handleTeacherSelfCheckIn = function () {
   if (record && record.status === "present") {
     alert(
       `ℹ️ لقد تم تسجيل حضورك مسبقاً اليوم في تمام الساعة (${record.time || nowTime}).`,
+    );
+    return;
+  }
+  // حالة سجّلها المدير لهذا المعلم اليوم (غائب أو مستأذن أو متأخر) لا يغيّرها المعلم بنفسه
+  if (
+    user.role !== window.ROLES.ADMIN &&
+    record &&
+    record.status &&
+    record.updatedBy === "admin"
+  ) {
+    const labels = { absent: "غائب", excused: "مستأذن", late: "متأخر" };
+    alert(
+      `ℹ️ حالتك اليوم مسجّلة من الإدارة (${labels[record.status] || record.status}). لتعديلها يرجى مراجعة المدير.`,
     );
     return;
   }
@@ -1489,10 +1567,20 @@ window.handleTeacherSelfCheckIn = function () {
       record.status = "present";
       record.time = nowTime;
       record.notes = noteText;
+      record.updatedBy = "self";
     }
 
     if (typeof saveToCloud === "function") {
-      saveToCloud("teacherAttendance", record.id, record);
+      saveToCloud("teacherAttendance", record.id, {
+        id: record.id,
+        teacherId: record.teacherId || attId,
+        teacherName: record.teacherName || user.name,
+        date: record.date || todayStr,
+        time: record.time,
+        status: record.status,
+        notes: record.notes,
+        updatedBy: "self",
+      });
     }
     if (typeof saveLocalStore === "function") saveLocalStore();
 
@@ -1619,6 +1707,29 @@ function studentStatBox(label, value, color) {
       </div>
   `;
 }
+
+// هل هذا الإشعار لهذا الطالب؟ العام، أو لحلقته، أو موجّه له برقمه. المطابقة بالاسم فقط للإشعارات
+// القديمة التي ليس فيها رقم، وبالاسم الكامل المطابق تماماً (كان جزء من الاسم يكفي فيصل الإشعار
+// لطالب آخر اسمه مشابه)
+window.isNotificationForStudent = function (n, student) {
+  if (!n || !student) return false;
+  const rec = String(n.recipient || "").trim();
+  if (rec === "all" || rec === "students") return true;
+  if (n.circleId && studentInCircle(student, String(n.circleId))) return true;
+  if (rec === "specific_student") {
+    const tId = String(n.targetId || "").trim();
+    if (tId) {
+      return [student.id, student.nationalId, student.phone, student.parentPhone]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean)
+        .includes(tId);
+    }
+    const tName = String(n.targetName || "").trim();
+    const sName = String(student.name || "").trim();
+    return Boolean(tName) && tName === sName;
+  }
+  return false;
+};
 
 function renderStudentData() {
   if (!window.currentUser || window.currentUser.role !== window.ROLES.STUDENT)
@@ -1823,34 +1934,9 @@ function renderStudentData() {
     .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
     .slice(0, TASMEEA_HISTORY_DISPLAY_CAP);
 
-  const directNotifs = (window.appStore?.notifications || []).filter((n) => {
-    if (!n) return false;
-    const rec = String(n.recipient || "").trim();
-    if (rec === "all" || rec === "students") return true;
-    if (n.circleId && studentInCircle(student, String(n.circleId))) return true;
-    if (rec === "specific_student") {
-      const tId = String(n.targetId || "").trim();
-      const sId = String(student.id || "").trim();
-      const sNat = String(student.nationalId || "").trim();
-      const sPhone = String(student.phone || "").trim();
-      const pPhone = String(student.parentPhone || "").trim();
-      const tName = String(n.targetName || "").trim();
-      const sName = String(student.name || "").trim();
-
-      if (
-        tId &&
-        (tId === sId || tId === sNat || tId === sPhone || tId === pPhone)
-      )
-        return true;
-      if (
-        tName &&
-        sName &&
-        (tName === sName || tName.includes(sName) || sName.includes(tName))
-      )
-        return true;
-    }
-    return false;
-  });
+  const directNotifs = (window.appStore?.notifications || []).filter((n) =>
+    isNotificationForStudent(n, student),
+  );
 
   const tasmeeaTeacherNotes = studentTasmeea
     .filter((t) => t.studentNotes && String(t.studentNotes).trim() !== "")
@@ -1919,7 +2005,7 @@ function renderStudentData() {
         🎉 ${String(latestTest.score ?? "").trim() ? `مبارك حصولك على الدرجة (${escapeHtml(latestTest.score)}/100)` : "مبارك لك"} 🌟
       </h3>
       <p style="color: #33691e; font-size: 0.85rem; margin: 0; font-weight: 700;">
-        في اختبار (${latestTest.type || "اختبار مرحلي"}) بتاريخ ${latestTest.date ? formatHijriDate(latestTest.date) : "—"}
+        في اختبار (${escapeHtml(latestTest.type) || "اختبار مرحلي"}) بتاريخ ${latestTest.date ? formatHijriDate(latestTest.date) : "—"}
       </p>
     </div>
   `
@@ -1949,7 +2035,7 @@ function renderStudentData() {
                 .map(
                   (test) => `
                 <tr>
-                  <td style="font-weight: 700;">${test.type || "اختبار مرحلي"}</td>
+                  <td style="font-weight: 700;">${escapeHtml(test.type) || "اختبار مرحلي"}</td>
                   <td style="text-align: center; font-weight: 800; color: var(--primary-brown);">${formatTestScore(test.score)}</td>
                   <td style="text-align: center;">${test.rating ? `<span class="badge badge-active">${escapeHtml(test.rating)}</span>` : ""}</td>
                   <td>${test.date ? escapeHtml(formatHijriDate(test.date)) : "—"}</td>
@@ -2002,15 +2088,15 @@ function renderStudentData() {
             style="width: 56px; height: 56px; margin: 0 auto 6px auto; border-radius: 50%; overflow: hidden; cursor: pointer; background: rgba(255,255,255,0.25); display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 1.3rem; border: 2px solid rgba(255,255,255,0.5);"
           >
             ${
-              student.photoURL
-                ? `<img src="${student.photoURL}" alt="صورتي" style="width:100%; height:100%; object-fit:cover;">`
+              safeImageDataUrl(student.photoURL)
+                ? `<img src="${escapeHtml(safeImageDataUrl(student.photoURL))}" alt="صورتي" style="width:100%; height:100%; object-fit:cover;">`
                 : (student.name ? student.name.charAt(0) : "؟")
             }
           </div>
-          <h2 style="font-size: 1.4rem; font-weight: 900; margin-bottom: 4px;">${student.name}</h2>
+          <h2 style="font-size: 1.4rem; font-weight: 900; margin-bottom: 4px;">${escapeHtml(student.name)}</h2>
           <p style="font-size: 0.95rem; opacity: 0.9; margin-bottom: 8px;">مَجْمَع عبدالله بن مهدي القرآني — جامع الهدى</p>
           <span style="background: rgba(255, 255, 255, 0.2); padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 700;">
-            🕌 حلقة: ${circleName}
+            🕌 حلقة: ${escapeHtml(circleName)}
           </span>
         </div>
         <img src="${logoOld}" alt="شعار المَجْمَع" style="height: 65px; width: auto; object-fit: contain; background: transparent; padding: 4px; border-radius: 8px; mix-blend-mode: screen;" />
@@ -2198,17 +2284,17 @@ function renderStudentData() {
           <div style="background: #f4f9f9; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-color);">
             <strong style="color: var(--primary-brown); font-size: 0.85rem;">📖 الدرس الجديد:</strong>
             <p style="margin-top: 4px; font-weight: 700;">${todayLessonHtml("hifz", carriedHifzSurah)}</p>
-            ${todayRecord.hifzRating ? `<span class="badge badge-active mt-1">${todayRecord.hifzRating}</span>` : ""}
+            ${todayRecord.hifzRating ? `<span class="badge badge-active mt-1">${escapeHtml(todayRecord.hifzRating)}</span>` : ""}
           </div>
           <div style="background: #f4f9f9; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-color);">
             <strong style="color: var(--primary-brown); font-size: 0.85rem;">🔄 المراجعة:</strong>
             <p style="margin-top: 4px; font-weight: 700;">${todayLessonHtml("murajaa", carriedMurajaaSurah)}</p>
-            ${todayRecord.murajaaRating ? `<span class="badge badge-active mt-1">${todayRecord.murajaaRating}</span>` : ""}
+            ${todayRecord.murajaaRating ? `<span class="badge badge-active mt-1">${escapeHtml(todayRecord.murajaaRating)}</span>` : ""}
           </div>
           <div style="background: #f4f9f9; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-color);">
             <strong style="color: var(--primary-brown); font-size: 0.85rem;">🎧 التلاوة:</strong>
             <p style="margin-top: 4px; font-weight: 700;">${todayLessonHtml("tilawa", carriedTilawaSurah)}</p>
-            ${todayRecord.tilawaRating ? `<span class="badge badge-active mt-1">${todayRecord.tilawaRating}</span>` : ""}
+            ${todayRecord.tilawaRating ? `<span class="badge badge-active mt-1">${escapeHtml(todayRecord.tilawaRating)}</span>` : ""}
           </div>
         </div>
         ${
@@ -2585,7 +2671,10 @@ function renderDashboardView() {
     const recitedStudentIds = new Set(
       todayTasmeea
         .filter(
-          (t) => t.hifzSurah || t.murajaaSurah || t.tilawaSurah || t.rating,
+          (t) =>
+            typeof isTasmeeaRecordRecited === "function"
+              ? isTasmeeaRecordRecited(t)
+              : t.hifzSurah || t.murajaaSurah || t.tilawaSurah || t.rating,
         )
         .map((t) => t.studentId),
     );
@@ -2673,7 +2762,10 @@ window.openTasmeeaDetailsModal = function (type) {
   }
 
   const todayTasmeea = (window.appStore?.tasmeea || []).filter(
-    (t) => t.date === todayStr,
+    (t) =>
+      t.date === todayStr &&
+      (typeof isTasmeeaRecordRecited !== "function" ||
+        isTasmeeaRecordRecited(t)),
   );
 
   const tasmeeaMap = new Map();
@@ -2708,14 +2800,14 @@ window.openTasmeeaDetailsModal = function (type) {
       html += `
         <tr>
           <td style="text-align: center;">${idx + 1}</td>
-          <td style="font-weight: 700;">${s.name}</td>
-          <td><span style="font-weight: 600; color: var(--text-dark);">${circleName}</span></td>
+          <td style="font-weight: 700;">${escapeHtml(s.name)}</td>
+          <td><span style="font-weight: 600; color: var(--text-dark);">${escapeHtml(circleName)}</span></td>
           <td>${statusBadge}</td>
           <td>${tasmeeaSectionDisplay(tasm, "hifz", "—")}</td>
           <td>${tasmeeaSectionDisplay(tasm, "murajaa", "—")}</td>
           <td>${tasmeeaSectionDisplay(tasm, "tilawa", "—")}</td>
-          <td><span class="badge badge-active">${tasm.rating || tasm.hifzRating || "—"}</span></td>
-          <td>${tasm.studentNotes || tasm.adminNotes || "—"}</td>
+          <td><span class="badge badge-active">${escapeHtml(tasm.rating || tasm.hifzRating) || "—"}</span></td>
+          <td>${escapeHtml(tasm.studentNotes || tasm.adminNotes) || "—"}</td>
         </tr>
       `;
     });
@@ -2830,6 +2922,7 @@ window.handleUserProfileSave = function (e) {
     userRec.name = newName;
     userRec.phone = newPhone;
     if (newPass) userRec.pass = newPass;
+    delete userRec._localSeed;
     if (typeof saveToCloud === "function") {
       saveToCloud("users", userRec.id, userRec);
     }
@@ -2866,11 +2959,47 @@ window.handleUserProfileSave = function (e) {
   alert("✅ تم حفظ وتحديث البيانات الشخصية للمدير بنجاح!");
 };
 
+// رسالة "جاري تحميل البيانات" فوق الشاشة للمدير والمعلم وشاشة العرض، حين لا توجد على الجهاز
+// نسخة محفوظة ويجري تحميلها من الخادم (بدل ظهور أصفار توحي بأن البيانات حُذفت)
+window.updateDataLoadingOverlay = function () {
+  const role = window.currentUser && window.currentUser.role;
+  const staff =
+    role === window.ROLES.ADMIN ||
+    role === window.ROLES.TEACHER ||
+    role === window.ROLES.SCREEN;
+  let el = document.getElementById("data-loading-overlay");
+  if (!staff || !window.__initialFullLoad) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "data-loading-overlay";
+    el.style.cssText =
+      "position:fixed; inset:0; z-index:9000; background:rgba(255,255,255,0.96); display:flex; align-items:center; justify-content:center; padding:1rem;";
+    document.body.appendChild(el);
+  }
+  el.innerHTML = window.__initialFullLoadFailed
+    ? `<div style="text-align:center; max-width:360px;">
+         <div style="font-size:2.2rem;">📶</div>
+         <h3 style="color:#c62828; font-weight:800; margin:0.5rem 0;">تعذّر تحميل البيانات الآن</h3>
+         <p style="color:#555; margin:0 0 1rem;">البيانات محفوظة في الخادم ولم يُحذف منها شيء. تأكد من الإنترنت ثم أعد المحاولة.</p>
+         <button type="button" class="btn btn-primary" onclick="window.__initialFullLoadFailed=false; updateDataLoadingOverlay(); syncAndPurgeDataFromCloud({ forceFull: true });">🔄 إعادة المحاولة</button>
+       </div>`
+    : `<div style="text-align:center; max-width:360px;">
+         <div style="font-size:2.2rem;">⏳</div>
+         <h3 style="color:var(--primary-brown, #2E657E); font-weight:800; margin:0.5rem 0;">جاري تحميل البيانات...</h3>
+         <p style="color:#555; margin:0;">قد يستغرق ذلك دقيقة في أول مرة على هذا الجهاز. البيانات محفوظة ولم يُحذف منها شيء.</p>
+       </div>`;
+};
+
 window.handleLogout = function () {
   window.currentUser = null;
   // إيقاف استماع شاشة العرض ومؤقتاتها حتى لا تستمر القراءات بعد الخروج
   if (typeof stopScreenLiveSync === "function") stopScreenLiveSync();
   if (typeof stopLiveUpdatesForUser === "function") stopLiveUpdatesForUser();
+  document.getElementById("data-loading-overlay")?.remove();
+  document.getElementById("pending-writes-indicator")?.remove();
   ["screenFlipTimer", "screenDataRefreshTimer", "screenDayChangeTimer"].forEach(
     (t) => {
       if (window[t]) clearInterval(window[t]);

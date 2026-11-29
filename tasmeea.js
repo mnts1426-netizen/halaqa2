@@ -153,6 +153,38 @@ window.isTasmeeaSectionStopped = function (record, section) {
   return record[f.stopped] === true || isTasmeeaStopText(record[f.surah]);
 };
 
+// هل سمّع الطالب فعلاً في هذا السجل؟ (قسم معتمد بمقرر أو تقدير، لا ملاحظة فقط ولا توقف)
+window.isTasmeeaRecordRecited = function (record) {
+  if (!record) return false;
+  return Object.keys(window.TASMEEA_SECTION_FIELDS).some((section) => {
+    const f = window.TASMEEA_SECTION_FIELDS[section];
+    if (isTasmeeaSectionStopped(record, section)) return false;
+    return Boolean(String(record[f.surah] || "").trim() || record[f.rating]);
+  });
+};
+
+// ما يُرسل للخادم عند اعتماد/إلغاء/توقف قسم: حقول ذلك القسم فقط مع بيانات السجل الأساسية، حتى
+// لا تُكتب نسخة الجوال القديمة من الأقسام الأخرى فوق ما اعتمده غيره لنفس الطالب في نفس اليوم
+window.tasmeeaSectionPatch = function (record, section) {
+  const f = window.TASMEEA_SECTION_FIELDS[section];
+  const patch = {
+    id: record.id,
+    studentId: record.studentId,
+    circleId: record.circleId,
+    date: record.date,
+    rating: record.rating || "",
+    updatedBy: record.updatedBy,
+  };
+  if (f) {
+    patch[f.surah] = record[f.surah] || "";
+    patch[f.rating] = record[f.rating] || "";
+    patch[f.next] = record[f.next] || "";
+    patch[f.order] = record[f.order] || null;
+    patch[f.stopped] = record[f.stopped] === true;
+  }
+  return patch;
+};
+
 // نص القسم للعرض في الجداول والتقارير اليومية: "⏸️ متوقف" للقسم المتوقف، وإلا نص المقرر
 window.tasmeeaSectionDisplay = function (record, section, emptyText) {
   const f = window.TASMEEA_SECTION_FIELDS[section];
@@ -603,9 +635,35 @@ window.deleteKashfEntry = function (studentId) {
   if (!confirm("هل أنت متأكد من حذف بيانات هذا الطالب من كشف المرحليات؟"))
     return;
 
-  saveToCloud("tasmeeaKashf", `kashf_${studentId}`, null, true);
+  // يُفرَّغ الصف بدل حذف المستند: الحذف النهائي كان يمنع حفظ أي بيانات لهذا الطالب بعده إلى الأبد
+  const existing =
+    (window.appStore.tasmeeaKashf || []).find(
+      (k) => k.studentId === studentId,
+    ) || null;
+  const student = (window.appStore.students || []).find(
+    (s) => s.id === studentId,
+  );
+  const cleared = {
+    id: existing ? existing.id : kashfDocIdFor(studentId),
+    studentId,
+    circleId: (existing && existing.circleId) || (student && student.circleId) || "",
+    remainingPages: null,
+    notes: "",
+    detail: "",
+    previousRemainingPages: null,
+    previousNotes: "",
+    updatedByName: user ? user.name || user.username || "" : "",
+    updatedByRole: user ? user.role : "",
+  };
+  if (!window.appStore.tasmeeaKashf) window.appStore.tasmeeaKashf = [];
+  const idx = window.appStore.tasmeeaKashf.findIndex(
+    (k) => k.studentId === studentId,
+  );
+  if (idx >= 0) window.appStore.tasmeeaKashf[idx] = cleared;
+  else window.appStore.tasmeeaKashf.push(cleared);
+  saveToCloud("tasmeeaKashf", cleared.id, cleared);
   if (typeof showQuickSaveConfirmation === "function") {
-    showQuickSaveConfirmation("🗑️ تم الحذف");
+    showQuickSaveConfirmation("🗑️ تم تفريغ بيانات الطالب");
   }
   renderTasmeeaKashfStudents();
 };
@@ -638,7 +696,56 @@ window.printKashfPageReport = function () {
 
 // حفظ حقل واحد من كشف المرحليات لطالب محدد، مع الاحتفاظ بالقيمة السابقة (قبل هذا
 // التعديل) لغرض المتابعة - بدون التأثير على بقية حقول الكشف الخاصة بنفس الطالب
-window.saveKashfField = function (studentId, circleId, field, rawValue) {
+// معرّف كشف الطالب: الثابت المعتاد، إلا إذا كان قد حُذف نهائياً سابقاً (بالطريقة القديمة) فيُستعمل
+// معرّف جديد، وإلا اختفت البيانات الجديدة من كل الأجهزة
+function kashfDocIdFor(studentId) {
+  const base = `kashf_${studentId}`;
+  if (
+    typeof isDocTombstoned === "function" &&
+    isDocTombstoned("tasmeeaKashf", base)
+  ) {
+    return `${base}_r2`;
+  }
+  return base;
+}
+
+// كشف جديد على هذا الجوال: يُتحقق من الخادم أيضاً (قراءة واحدة) أن المعرّف المعتاد لم يُحذف نهائياً
+// سابقاً، حتى تكتب كل الأجهزة في المستند نفسه
+const kashfIdLookups = new Map();
+function resolveKashfDocId(studentId) {
+  const local = kashfDocIdFor(studentId);
+  if (local !== `kashf_${studentId}`) return Promise.resolve(local);
+  if (kashfIdLookups.has(studentId)) return kashfIdLookups.get(studentId);
+  const p = (async () => {
+    try {
+      if (
+        typeof isFirebaseOnline !== "undefined" &&
+        isFirebaseOnline &&
+        typeof dbFirestore !== "undefined" &&
+        dbFirestore
+      ) {
+        const tomb = await Promise.race([
+          dbFirestore
+            .collection("deletedTombstones")
+            .doc(`tasmeeaKashf__kashf_${studentId}`)
+            .get(),
+          new Promise((r) => setTimeout(() => r(null), 4000)),
+        ]);
+        if (tomb && tomb.exists) return `kashf_${studentId}_r2`;
+      }
+    } catch (e) {}
+    return local;
+  })();
+  kashfIdLookups.set(studentId, p);
+  p.finally(() => kashfIdLookups.delete(studentId));
+  return p;
+}
+
+window.saveKashfField = async function (studentId, circleId, field, rawValue) {
+  const known = (window.appStore.tasmeeaKashf || []).find(
+    (k) => k.studentId === studentId,
+  );
+  const newKashfId = known && known.id ? null : await resolveKashfDocId(studentId);
   const user = window.currentUser;
   const existing =
     (window.appStore.tasmeeaKashf || []).find(
@@ -653,7 +760,7 @@ window.saveKashfField = function (studentId, circleId, field, rawValue) {
       : rawValue;
 
   const entry = {
-    id: existing.id || `kashf_${studentId}`,
+    id: existing.id || newKashfId || kashfDocIdFor(studentId),
     studentId,
     circleId,
     remainingPages:
@@ -688,7 +795,23 @@ window.saveKashfField = function (studentId, circleId, field, rawValue) {
   if (idx >= 0) window.appStore.tasmeeaKashf[idx] = entry;
   else window.appStore.tasmeeaKashf.push(entry);
 
-  saveToCloud("tasmeeaKashf", entry.id, entry);
+  const patch = {
+    id: entry.id,
+    studentId,
+    circleId,
+    updatedByName: entry.updatedByName,
+    updatedByRole: entry.updatedByRole,
+  };
+  if (field === "remainingPages") {
+    patch.remainingPages = entry.remainingPages;
+    patch.previousRemainingPages = entry.previousRemainingPages;
+  } else if (field === "notes") {
+    patch.notes = entry.notes;
+    patch.previousNotes = entry.previousNotes;
+  } else if (field === "detail") {
+    patch.detail = entry.detail;
+  }
+  saveToCloud("tasmeeaKashf", entry.id, patch);
   if (typeof showQuickSaveConfirmation === "function") {
     showQuickSaveConfirmation("✅ تم حفظ التعديل");
   }
@@ -803,7 +926,7 @@ function buildStudentAccordionCard(
               ${escapeHtml(student.name)}
             </h3>
             <small class="text-muted">
-              ${isSaved ? '<span style="color:#2e7d32; font-weight:700;">🟢 تم رصد التسميع</span>' : "⚪ لم يُرصد التسميع بعد"}
+              ${isTasmeeaRecordRecited(record) ? '<span style="color:#2e7d32; font-weight:700;">🟢 تم رصد التسميع</span>' : isSaved ? '<span style="color:#8d6e63; font-weight:700;">📝 ملاحظات فقط، لم يُرصد التسميع</span>' : "⚪ لم يُرصد التسميع بعد"}
               ${isAdmin ? '<span class="badge" style="background:#805333; color:#fff; margin-right:4px; font-size:0.72rem;">تعديل المدير</span>' : ""}
             </small>
           </div>
@@ -898,7 +1021,10 @@ function buildStudentAccordionCard(
 
           <!-- زر الحفظ والاعتماد -->
           <div class="mt-3 text-left" style="display: flex; justify-content: flex-end;">
-            <button type="submit" class="btn btn-primary">اعتماد الملاحظات</button>
+            <div style="text-align: left;">
+              <button type="submit" class="btn btn-primary">💾 حفظ الملاحظات</button>
+              <div class="text-muted" style="font-size: 0.75rem; margin-top: 4px;">يحفظ الملاحظات وما عدّلته بيدك فقط. لاعتماد قسم استخدم زر «اعتماد» الخاص به.</div>
+            </div>
           </div>
         </form>
       </div>
@@ -996,7 +1122,16 @@ function saveQuickAttendance(studentId, status) {
   }
 
   if (typeof saveToCloud === "function") {
-    saveToCloud("attendance", record.id, record);
+    // الحالة فقط، لا نسخة الجوال كاملة ولا الملاحظة الافتراضية (حتى لا تُمسح ملاحظة المدير)
+    const attPatch = {
+      id: record.id,
+      studentId: record.studentId,
+      circleId: record.circleId,
+      date: record.date,
+      status: record.status,
+      updatedBy: record.updatedBy,
+    };
+    saveToCloud("attendance", record.id, attPatch);
   }
 
   if (typeof saveLocalStore === "function") saveLocalStore();
@@ -1156,7 +1291,7 @@ function saveTasmeeaSection(studentId, section) {
   record.updatedAt = Date.now();
 
   if (typeof saveToCloud === "function") {
-    saveToCloud("tasmeea", record.id, record);
+    saveToCloud("tasmeea", record.id, tasmeeaSectionPatch(record, section));
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
 
@@ -1241,7 +1376,7 @@ function cancelTasmeeaSection(studentId, section) {
   record.updatedAt = Date.now();
 
   if (typeof saveToCloud === "function") {
-    saveToCloud("tasmeea", record.id, record);
+    saveToCloud("tasmeea", record.id, tasmeeaSectionPatch(record, section));
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
 
@@ -1349,7 +1484,7 @@ function stopTasmeeaSection(studentId, section) {
   record.updatedAt = Date.now();
 
   if (typeof saveToCloud === "function") {
-    saveToCloud("tasmeea", record.id, record);
+    saveToCloud("tasmeea", record.id, tasmeeaSectionPatch(record, section));
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
 
@@ -1403,7 +1538,7 @@ function cancelTasmeeaStop(studentId, section) {
   record.updatedBy = "admin";
   record.updatedAt = Date.now();
   if (typeof saveToCloud === "function") {
-    saveToCloud("tasmeea", record.id, record);
+    saveToCloud("tasmeea", record.id, tasmeeaSectionPatch(record, section));
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
 
@@ -1436,97 +1571,98 @@ function saveStudentTasmeea(e, studentId) {
 
   const user = window.currentUser;
   const isAdmin = user && user.role === "admin";
-
-  const hifzRating = form.elements["hifz_rating"]?.value || "";
-  const murajaaRating = form.elements["murajaa_rating"]?.value || "";
-  const tilawaRating = form.elements["tilawa_rating"]?.value || "";
-
-  const fallbackRating = hifzRating || murajaaRating || tilawaRating || "ممتاز";
-
-  const newHifzSurah = form.elements["hifz_surah"]?.value.trim() || "";
-  const newMurajaaSurah = form.elements["murajaa_surah"]?.value.trim() || "";
-  const newTilawaSurah = form.elements["tilawa_surah"]?.value.trim() || "";
+  const recordId = `tasm_${studentId}_${dateVal}`;
 
   if (!window.appStore.tasmeea) window.appStore.tasmeea = [];
   const existingIndex = window.appStore.tasmeea.findIndex(
-    (t) => t.id === `tasm_${studentId}_${dateVal}`,
+    (t) => t.id === recordId,
   );
   const oldRecord =
     existingIndex > -1 ? window.appStore.tasmeea[existingIndex] : null;
   const previousAdminNotes = oldRecord ? oldRecord.adminNotes || "" : "";
 
-  const carryOrderAt = (oldVal, newVal, oldOrderAt) => {
-    if (!newVal) return null;
-    if (oldVal && oldOrderAt) return oldOrderAt;
-    return Date.now();
-  };
+  const record = oldRecord
+    ? { ...oldRecord }
+    : {
+        id: recordId,
+        studentId: studentId,
+        circleId: circleId,
+        date: dateVal,
+        hifzSurah: "",
+        hifzRating: "",
+        murajaaSurah: "",
+        murajaaRating: "",
+        tilawaSurah: "",
+        tilawaRating: "",
+        rating: "",
+        studentNotes: "",
+        adminNotes: "",
+        nextHifz: "",
+        nextMurajaa: "",
+        nextTilawa: "",
+      };
 
-  const tasmeeaData = {
-    id: `tasm_${studentId}_${dateVal}`,
+  // الملاحظات تُحفظ دائماً. والأقسام: فقط ما عدّله المعلم بيده (المقرر المرحَّل الذي لم يلمسه لا
+  // يُعتمد)، والقسم المتوقف يبقى كما هو. ولا يُضاف تقدير "ممتاز" تلقائياً
+  const patch = {
+    id: recordId,
     studentId: studentId,
     circleId: circleId,
     date: dateVal,
-    hifzSurah: newHifzSurah,
-    hifzRating: hifzRating,
-    hifzOrderAt: carryOrderAt(
-      oldRecord?.hifzSurah,
-      newHifzSurah,
-      oldRecord?.hifzOrderAt,
-    ),
-    murajaaSurah: newMurajaaSurah,
-    murajaaRating: murajaaRating,
-    murajaaOrderAt: carryOrderAt(
-      oldRecord?.murajaaSurah,
-      newMurajaaSurah,
-      oldRecord?.murajaaOrderAt,
-    ),
-    tilawaSurah: newTilawaSurah,
-    tilawaRating: tilawaRating,
-    tilawaOrderAt: carryOrderAt(
-      oldRecord?.tilawaSurah,
-      newTilawaSurah,
-      oldRecord?.tilawaOrderAt,
-    ),
-    rating: fallbackRating,
-    studentNotes: form.elements["student_notes"]?.value.trim() || "",
-    adminNotes: form.elements["admin_notes"]?.value.trim() || "",
-    nextHifz: form.elements["next_hifz"]?.value.trim() || "",
-    nextMurajaa: form.elements["next_murajaa"]?.value.trim() || "",
-    nextTilawa: form.elements["next_tilawa"]?.value.trim() || "",
     updatedBy: isAdmin ? "admin" : "teacher",
-    updatedAt: Date.now(),
   };
-
-  // القسم المسجّل "متوقف" في هذا اليوم يبقى متوقفاً كما هو (خاناته معطّلة في الشاشة وتعرض
-  // آخر مقرر للعلم فقط)، فلا يُحفظ ذلك المقرر كاعتماد جديد لهذا اليوم
-  Object.keys(window.TASMEEA_SECTION_FIELDS).forEach((section) => {
-    const f = window.TASMEEA_SECTION_FIELDS[section];
-    if (oldRecord && oldRecord[f.stopped] === true) {
-      tasmeeaData[f.surah] = "";
-      tasmeeaData[f.rating] = "";
-      tasmeeaData[f.next] = "";
-      tasmeeaData[f.order] = null;
-      tasmeeaData[f.stopped] = true;
+  // الملاحظتان: تُرسلان فقط إن عُدّلتا، حتى لا تُمسح ملاحظة كتبها غيره ولم تصل لهذا الجوال
+  [
+    ["student_notes", "studentNotes"],
+    ["admin_notes", "adminNotes"],
+  ].forEach(([name, field]) => {
+    const el = form.elements[name];
+    if (!el) return;
+    const val = el.value.trim();
+    if (isFormFieldEdited(el)) {
+      patch[field] = val;
+      record[field] = val;
     }
   });
-  tasmeeaData.rating =
-    tasmeeaData.hifzRating ||
-    tasmeeaData.murajaaRating ||
-    tasmeeaData.tilawaRating ||
-    (Object.keys(window.TASMEEA_SECTION_FIELDS).some(
-      (s) => tasmeeaData[window.TASMEEA_SECTION_FIELDS[s].stopped],
-    )
-      ? ""
-      : fallbackRating);
+  const approvedLabels = [];
+  Object.keys(window.TASMEEA_SECTION_FIELDS).forEach((section) => {
+    const f = window.TASMEEA_SECTION_FIELDS[section];
+    if (record[f.stopped] === true) return;
+    const els = [`${section}_surah`, `${section}_rating`, `next_${section}`]
+      .map((n) => form.elements[n])
+      .filter(Boolean);
+    const edited = els.some((el) => !el.disabled && isFormFieldEdited(el));
+    if (!edited) return;
+    const surah = form.elements[`${section}_surah`]?.value.trim() || "";
+    const rating = form.elements[`${section}_rating`]?.value || "";
+    const next = form.elements[`next_${section}`]?.value.trim() || "";
+    const orderAt = !surah
+      ? null
+      : record[f.surah] && record[f.order]
+        ? record[f.order]
+        : Date.now();
+    record[f.surah] = patch[f.surah] = surah;
+    record[f.rating] = patch[f.rating] = rating;
+    record[f.next] = patch[f.next] = next;
+    record[f.order] = patch[f.order] = orderAt;
+    approvedLabels.push(f.label);
+  });
+  record.updatedBy = patch.updatedBy;
+  if (approvedLabels.length) {
+    record.rating = patch.rating =
+      record.hifzRating || record.murajaaRating || record.tilawaRating || "";
+  }
 
   if (existingIndex > -1) {
-    window.appStore.tasmeea[existingIndex] = tasmeeaData;
+    window.appStore.tasmeea[existingIndex] = record;
   } else {
-    window.appStore.tasmeea.push(tasmeeaData);
+    window.appStore.tasmeea.push(record);
   }
 
   if (typeof saveToCloud === "function") {
-    saveToCloud("tasmeea", tasmeeaData.id, tasmeeaData);
+    // السجل الموجود: تُرسل الحقول التي تغيّرت فقط، حتى لا تُكتب نسخة الجوال القديمة فوق ما اعتمده
+    // غيره لنفس الطالب في نفس اليوم
+    saveToCloud("tasmeea", recordId, patch);
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
 
@@ -1535,19 +1671,27 @@ function saveStudentTasmeea(e, studentId) {
       (s) => s.id === studentId,
     );
     const stuName = student ? student.name : "طالب";
-    const actionName = isAdmin ? "تعديل مقرر (إدارة)" : "رصد تسميع";
-
-    window.logTeacherActivity(
-      actionName,
-      `رصد وتحديث مقرر الطالب (${stuName}) - حفظ: ${tasmeeaData.hifzSurah || "—"} (${tasmeeaData.hifzRating || "—"}) | مراجعة: ${tasmeeaData.murajaaSurah || "—"} | تلاوة: ${tasmeeaData.tilawaSurah || "—"}`,
-      user?.name || actionName,
-      getCircleNameTasmeea(circleId),
-    );
+    if (approvedLabels.length) {
+      const actionName = isAdmin ? "تعديل مقرر (إدارة)" : "رصد تسميع";
+      window.logTeacherActivity(
+        actionName,
+        `رصد وتحديث مقرر الطالب (${stuName}) - حفظ: ${record.hifzSurah || "—"} (${record.hifzRating || "—"}) | مراجعة: ${record.murajaaSurah || "—"} | تلاوة: ${record.tilawaSurah || "—"}`,
+        user?.name || actionName,
+        getCircleNameTasmeea(circleId),
+      );
+    } else {
+      window.logTeacherActivity(
+        "حفظ ملاحظات",
+        `حفظ ملاحظات الطالب (${stuName}) دون اعتماد أي قسم`,
+        user?.name || (isAdmin ? "المدير" : "المعلم"),
+        getCircleNameTasmeea(circleId),
+      );
+    }
   }
 
   if (
-    tasmeeaData.adminNotes &&
-    tasmeeaData.adminNotes !== previousAdminNotes &&
+    record.adminNotes &&
+    record.adminNotes !== previousAdminNotes &&
     typeof window.sendAdminPushNotification === "function"
   ) {
     const student = (window.appStore?.students || []).find(
@@ -1556,11 +1700,15 @@ function saveStudentTasmeea(e, studentId) {
     const stuName = student ? student.name : "طالب";
     window.sendAdminPushNotification(
       "📝 ملاحظة معلم جديدة",
-      `ملاحظة من المعلم بخصوص الطالب (${stuName}): ${tasmeeaData.adminNotes}`,
+      `ملاحظة من المعلم بخصوص الطالب (${stuName}): ${record.adminNotes}`,
     );
   }
 
   markTasmeeaFieldsClean(studentId);
-  alert("✅ تم حفظ التسميع واعتماد خطة المقررات بنجاح!");
+  alert(
+    approvedLabels.length
+      ? `✅ تم حفظ الملاحظات، واعتماد: ${approvedLabels.join("، ")}.`
+      : "✅ تم حفظ الملاحظات.\n(لم يُعتمد أي قسم — لاعتماد الحفظ أو المراجعة أو التلاوة استخدم زر «اعتماد» الخاص بكل قسم)",
+  );
   renderTasmeeaStudents();
 }

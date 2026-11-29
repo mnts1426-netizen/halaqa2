@@ -12,6 +12,12 @@ let isFirebaseOnline = false;
 // (اسم، ملاحظة، رقم جوال...) داخل innerHTML، خصوصاً النصوص القادمة من نماذج
 // عامة لا تتطلب تسجيل دخول (مثل استمارة طلب الالتحاق) حيث يمكن لأي زائر كتابة
 // أي نص فيها - بدون هذا التحصين قد يُنفَّذ كودٌ ضار داخل متصفح المدير نفسه
+// صورة الحساب: تُعرض فقط إن كانت صورة يصنعها البرنامج نفسه (data:image/...)، وإلا لا شيء
+window.safeImageDataUrl = function (value) {
+  const v = String(value || "");
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : "";
+};
+
 window.escapeHtml = function (value) {
   if (value === null || value === undefined) return "";
   return String(value)
@@ -317,7 +323,30 @@ function initFirebaseApp() {
 }
 
 // تحميل البيانات واسترجاعها محلياً وسحابياً دون أي تصفير أو حذف
+// نسخة ثانية كاملة من البيانات كانت تُحفظ بلا فائدة تحت هذا المفتاح فتملأ ذاكرة الجوال (فيعجز
+// عن حفظ نسخته الأساسية ويبدأ فارغاً عند كل فتح). تُحذف، وإن لم توجد النسخة الأساسية تُستعمل
+// هي بدلها مرة واحدة حتى لا يضيع شيء
+const OLD_DUPLICATE_STORAGE_KEY = "HALAQAT_DATA_STORAGE_V1";
+function cleanupDuplicateLocalCopy() {
+  try {
+    if (STORAGE_KEY === OLD_DUPLICATE_STORAGE_KEY) return;
+    const dup = localStorage.getItem(OLD_DUPLICATE_STORAGE_KEY);
+    if (dup === null) return;
+    if (!localStorage.getItem(STORAGE_KEY)) {
+      localStorage.setItem(STORAGE_KEY, dup);
+    }
+    localStorage.removeItem(OLD_DUPLICATE_STORAGE_KEY);
+  } catch (e) {
+    // الذاكرة ممتلئة: حذف النسخة الزائدة وحده يحرر المساحة
+    try {
+      if (localStorage.getItem(STORAGE_KEY))
+        localStorage.removeItem(OLD_DUPLICATE_STORAGE_KEY);
+    } catch (e2) {}
+  }
+}
+
 function loadInitialData() {
+  cleanupDuplicateLocalCopy();
   const localData = localStorage.getItem(STORAGE_KEY);
   // لا توجد نسخة محلية (جهاز جديد أو مُسحت بياناته): المزامنة القادمة كاملة
   if (!localData) clearSyncState();
@@ -364,9 +393,10 @@ function loadInitialData() {
           role: SAFE_ROLES.ADMIN,
           username: "123456",
           pass: "1234",
-          phone: "0500000000",
+          phone: "",
           status: "active",
           createdAt: Date.now(),
+          _localSeed: true,
         });
       } else {
         adminUser.name = "صالح ال ناشع";
@@ -384,9 +414,10 @@ function loadInitialData() {
           role: SAFE_ROLES.SCREEN,
           username: "121212",
           pass: "1234",
-          phone: "0500000000",
+          phone: "",
           status: "active",
           createdAt: Date.now(),
+          _localSeed: true,
         });
       }
 
@@ -395,9 +426,12 @@ function loadInitialData() {
     } catch (e) {
       console.error("خطأ في قراءة LocalStorage:", e);
       clearSyncState();
+      window.__initialFullLoad = true;
       seedProductionAdminOnly();
     }
   } else {
+    // لا توجد نسخة على الجهاز: تظهر رسالة "جاري تحميل البيانات" بدل الأصفار حتى يكتمل التحميل
+    window.__initialFullLoad = true;
     seedProductionAdminOnly();
   }
 
@@ -473,8 +507,150 @@ function watchAppTheme() {
   }
 }
 
-const APP_BUILD_VERSION = "2026-09-02-1";
+// رقم إصدار هذه النسخة: يجب أن يطابق ما في ملف version.json المرفوع معها
+const APP_BUILD_VERSION = "2026-11-21-01";
+window.APP_BUILD_VERSION = APP_BUILD_VERSION;
 
+// مقارنة رقمين بصيغة السنة-الشهر-اليوم-الرقم: موجب إن كان الأول أحدث
+function compareAppVersions(a, b) {
+  const pa = String(a || "").split("-").map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || "").split("-").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+// ==========================================================================
+// التحديث التلقائي عند رفع نسخة جديدة: الجهاز يتحقق من ملف version.json في الموقع (بلا أي قراءة
+// من قاعدة البيانات) كل 5 دقائق وعند الرجوع للبرنامج، وإذا وجد نسخة أحدث يحدّث نفسه مرة واحدة في
+// لحظة آمنة: ليس أثناء الكتابة، وبعد إرسال أي حفظ معلّق. شاشة المسجد مستثناة (التحديث يُخرجها من
+// ملء الشاشة). ولا يتكرر التحديث لنفس الإصدار خلال 30 دقيقة (حتى لا يدخل في حلقة إن كان الموقع
+// ما زال يقدّم النسخة القديمة من ذاكرته المؤقتة)
+// ==========================================================================
+const RELOADED_FOR_KEY = "HALAQAT_RELOADED_FOR_VERSION";
+let pendingUpdateVersion = null;
+let updateRetryTimer = null;
+
+function isScreenAccount() {
+  return (
+    window.currentUser && window.currentUser.role === SAFE_ROLES.SCREEN
+  );
+}
+
+function userIsTyping() {
+  const el = document.activeElement;
+  if (
+    el &&
+    ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) &&
+    !el.disabled
+  )
+    return true;
+  // خانات في بطاقات التسميع كُتبت ولم تُحفظ بعد (مثل مقرر كُتب ولم يُعتمد): لا تحديث حتى تُحفظ
+  if (typeof isFormFieldEdited === "function") {
+    const fields = document.querySelectorAll(
+      '[id^="tasmeea-details-"] input, [id^="tasmeea-details-"] select, [id^="tasmeea-details-"] textarea',
+    );
+    for (const f of fields) {
+      if (f.disabled || f.type === "checkbox" || f.type === "radio") continue;
+      try {
+        if (isFormFieldEdited(f)) return true;
+      } catch (e) {}
+    }
+  }
+  return false;
+}
+
+async function applyAppUpdateSafely(version) {
+  if (!version || compareAppVersions(version, APP_BUILD_VERSION) <= 0) return;
+  if (isScreenAccount()) return;
+  // لنفس الإصدار: محاولتان بحد أقصى، بينهما 30 دقيقة على الأقل (إن بقي الموقع يقدّم النسخة القديمة
+  // من ذاكرته، أو اختلف رقم version.json عن رقم الملفات خطأً، لا يتكرر التحديث بلا نهاية)
+  let lastTry = null;
+  try {
+    lastTry = JSON.parse(localStorage.getItem(RELOADED_FOR_KEY) || "null");
+  } catch (e) {}
+  if (lastTry && lastTry.v === version) {
+    if ((lastTry.count || 1) >= 2) return;
+    if (Date.now() - (lastTry.at || 0) < 30 * 60 * 1000) return;
+  }
+  // لا تحديث أثناء تحميل البيانات (حتى لا يبدأ التحميل من جديد)
+  if (window.__initialFullLoad || cloudSyncInFlight) {
+    clearTimeout(updateRetryTimer);
+    updateRetryTimer = setTimeout(() => applyAppUpdateSafely(version), 60000);
+    return;
+  }
+
+  pendingUpdateVersion = version;
+  clearTimeout(updateRetryTimer);
+  // لحظة غير آمنة (يكتب الآن أو نافذة مفتوحة): المحاولة بعد قليل
+  if (userIsTyping() || document.querySelector(".modal-overlay.active")) {
+    updateRetryTimer = setTimeout(() => applyAppUpdateSafely(version), 20000);
+    return;
+  }
+  // إرسال أي حفظ معلّق أولاً، ولا تحديث ما دام هناك ما لم يُرفع
+  if (typeof window.flushPendingWrites === "function") {
+    try {
+      await window.flushPendingWrites();
+    } catch (e) {}
+  }
+  if (
+    typeof window.countPendingWrites === "function" &&
+    window.countPendingWrites() > 0
+  ) {
+    updateRetryTimer = setTimeout(() => applyAppUpdateSafely(version), 60000);
+    return;
+  }
+  // قد يكون بدأ الكتابة أثناء انتظار إرسال المعلّق
+  if (userIsTyping() || document.querySelector(".modal-overlay.active")) {
+    updateRetryTimer = setTimeout(() => applyAppUpdateSafely(version), 20000);
+    return;
+  }
+  try {
+    localStorage.setItem(
+      RELOADED_FOR_KEY,
+      JSON.stringify({
+        v: version,
+        at: Date.now(),
+        count: lastTry && lastTry.v === version ? (lastTry.count || 1) + 1 : 1,
+      }),
+    );
+  } catch (e) {}
+  try {
+    const note = document.createElement("div");
+    note.textContent = "🔄 يتم تحديث البرنامج إلى النسخة الجديدة...";
+    note.style.cssText =
+      "position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9500; background:#2E657E; color:#fff; padding:8px 16px; border-radius:20px; font-weight:800; box-shadow:0 2px 10px rgba(0,0,0,0.2);";
+    document.body.appendChild(note);
+  } catch (e) {}
+  setTimeout(() => window.location.reload(), 1200);
+}
+
+let lastVersionCheckAt = 0;
+async function checkVersionFile() {
+  lastVersionCheckAt = Date.now();
+  try {
+    const res = await fetch(`version.json?nc=${Date.now()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return;
+    const info = await res.json();
+    if (info && info.version) applyAppUpdateSafely(String(info.version));
+  } catch (e) {}
+}
+
+setTimeout(checkVersionFile, 20000);
+setInterval(checkVersionFile, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkVersionFile();
+});
+
+// الطريقة القديمة (مستند meta/appVersion في قاعدة البيانات): تبقى للأجهزة التي ما زالت على نسخة
+// قديمة، ويكتبها زر المدير "تحديث كل الأجهزة". النسخ الجديدة لا تصدّق الرقم المكتوب في القاعدة
+// (يستطيع أي أحد كتابته)، بل تعدّه تنبيهاً فقط فتفحص ملف version.json في الموقع نفسه، ولا تتحدّث
+// إلا إن كان الموقع يقدّم نسخة أحدث فعلاً (وبنفس الشروط الآمنة أعلاه)
+let metaVersionCheckTimer = null;
 function watchForAppUpdates() {
   if (!dbFirestore) return;
   try {
@@ -484,12 +660,12 @@ function watchForAppUpdates() {
       .onSnapshot(
         (doc) => {
           if (!doc.exists) return;
-          const latest = doc.data().latest;
-          if (latest && latest !== APP_BUILD_VERSION) {
-            console.warn(
-              "⚠️ يوجد إصدار أحدث من التطبيق، سيتم تحديث الصفحة تلقائياً...",
-            );
-            window.location.reload();
+          const latest = (doc.data() || {}).latest;
+          if (latest && compareAppVersions(latest, APP_BUILD_VERSION) > 0) {
+            // فحص واحد كل 30 ثانية على الأكثر مهما تكررت الكتابة في القاعدة
+            const wait = Math.max(0, 30000 - (Date.now() - lastVersionCheckAt));
+            clearTimeout(metaVersionCheckTimer);
+            metaVersionCheckTimer = setTimeout(checkVersionFile, wait);
           }
         },
         (error) => {
@@ -500,6 +676,52 @@ function watchForAppUpdates() {
     console.warn("خطأ في تفعيل التحقق من إصدار التطبيق:", err);
   }
 }
+
+// زر المدير: يطلب من كل الأجهزة المفتوحة على نسخة قديمة أن تحدّث نفسها مرة واحدة
+window.publishAppUpdateToAllDevices = async function () {
+  const user = window.currentUser;
+  if (!user || user.role !== SAFE_ROLES.ADMIN || !dbFirestore) return;
+  if (
+    !confirm(
+      "سيُطلب من كل الأجهزة المفتوحة أن تحدّث نفسها مرة واحدة إلى هذه النسخة.\n\nهام: اضغط هذا الزر بعد 30 دقيقة على الأقل من رفع الملفات (حتى يكون الموقع قد بدأ يقدّم النسخة الجديدة).\n\nشاشة المسجد قد تخرج من ملء الشاشة وتحتاج لمسة واحدة لإعادتها.\n\nمتابعة؟",
+    )
+  )
+    return;
+  const status = document.getElementById("publish-update-status");
+  try {
+    // التحقق أن الموقع يقدّم هذه النسخة فعلاً قبل الطلب من الأجهزة
+    const res = await fetch(`version.json?nc=${Date.now()}`, { cache: "no-store" });
+    const info = res.ok ? await res.json() : null;
+    const uploadedAt = Date.parse(res.headers.get("last-modified") || "");
+    if (!isNaN(uploadedAt) && Date.now() - uploadedAt < 30 * 60 * 1000) {
+      const mins = Math.max(
+        1,
+        Math.ceil((30 * 60 * 1000 - (Date.now() - uploadedAt)) / 60000),
+      );
+      alert(
+        `⏳ رُفعت الملفات قبل أقل من 30 دقيقة. انتظر نحو ${mins} دقيقة ثم اضغط مرة أخرى (حتى يكون الموقع قد بدأ يقدّم النسخة الجديدة لكل الأجهزة).`,
+      );
+      return;
+    }
+    if (!info || info.version !== APP_BUILD_VERSION) {
+      alert(
+        "⚠️ الموقع لا يقدّم هذه النسخة بعد (أو لم يُرفع ملف version.json). انتظر قليلاً ثم أعد المحاولة.",
+      );
+      return;
+    }
+    await dbFirestore
+      .collection("meta")
+      .doc("appVersion")
+      .set(
+        { latest: APP_BUILD_VERSION, publishedAt: Date.now() },
+        { merge: true },
+      );
+    if (status) status.textContent = "✅ تم: ستتحدّث الأجهزة المفتوحة خلال ثوانٍ";
+  } catch (e) {
+    console.warn("تعذّر نشر التحديث:", e);
+    if (status) status.textContent = "⚠️ تعذّر الآن، حاول لاحقاً";
+  }
+};
 
 function migrateAllPasswordsRoleBased() {
   let hasChanges = false;
@@ -582,9 +804,10 @@ function seedProductionAdminOnly() {
         role: SAFE_ROLES.ADMIN,
         username: "123456",
         pass: "1234",
-        phone: "0500000000",
+        phone: "",
         status: "active",
         createdAt: baseTime,
+        _localSeed: true,
       },
       {
         id: "u_screen_fixed",
@@ -592,9 +815,10 @@ function seedProductionAdminOnly() {
         role: SAFE_ROLES.SCREEN,
         username: "121212",
         pass: "1234",
-        phone: "0500000000",
+        phone: "",
         status: "active",
         createdAt: baseTime,
+        _localSeed: true,
       },
     ],
     teachers: [],
@@ -727,6 +951,7 @@ function advanceSyncCursor(cursor, data, updField) {
 function cloudDocToLocalItem(doc) {
   const data = doc.data() || {};
   delete data[SERVER_STAMP_FIELD];
+  delete data[WRITE_TOKEN_FIELD];
   return { id: doc.id, ...data };
 }
 
@@ -807,11 +1032,17 @@ function mergeCloudItemsIntoLocal(col, cloudItems, deletedIds) {
         typeof it.updatedAt === "number" &&
         (!existing ||
           typeof existing.updatedAt !== "number" ||
-          it.updatedAt > existing.updatedAt);
+          it.updatedAt >= existing.updatedAt);
+      // التساوي = آخر تعديل في الخادم هو تعديل هذا الجهاز نفسه (حفظ جزئي)، ونسخة الخادم حينها أكمل
+      // (فيها ما كتبه غيره في بقية الحقول)، فتُعتمد بدل بقاء نسخة الجهاز القديمة
       if (existing && !cloudIsConfirmedNewer) {
         return;
       }
-      mergedMap.set(String(it.id), { ...(existing || {}), ...it });
+      // الحساب الافتراضي المحلي (1234) يُستبدل كلياً بالسجل الحقيقي من الخادم، فلا يبقى فيه شيء منه
+      const merged =
+        existing && existing._localSeed ? { ...it } : { ...(existing || {}), ...it };
+      if (merged._localSeed) delete merged._localSeed;
+      mergedMap.set(String(it.id), merged);
     }
   });
 
@@ -1001,10 +1232,20 @@ async function syncAndPurgeDataFromCloud(options) {
   // التسميع مباشرة قبل انتهاء الأولى فتتضاعف القراءات)
   if (cloudSyncInFlight) return cloudSyncInFlight;
 
+  // الحد الأدنى بين مزامنتين (دقيقتان) لا يُطبَّق إذا لم تكن على الجهاز نسخة محفوظة أصلاً: كان
+  // الجهاز الذي امتلأت ذاكرته يبقى فارغاً (أصفاراً) حتى دقيقتين قبل أن يبدأ التحميل
   const lastSync = Number(localStorage.getItem(LAST_SYNC_KEY) || 0);
-  if (!forceFull && Date.now() - lastSync < CLOUD_SYNC_MIN_INTERVAL_MS) {
+  const firstLoadShortcut =
+    window.__initialFullLoad && !window.__initialLoadShortcutUsed;
+  if (
+    !forceFull &&
+    !firstLoadShortcut &&
+    Date.now() - lastSync < CLOUD_SYNC_MIN_INTERVAL_MS
+  ) {
     return;
   }
+  // يُستعمل الاختصار مرة واحدة فقط: إن فشل التحميل الأول لا تتكرر مزامنة كاملة عند كل رجوع
+  if (firstLoadShortcut) window.__initialLoadShortcutUsed = true;
 
   cloudSyncInFlight = (async () => {
     try {
@@ -1034,6 +1275,12 @@ async function syncAndPurgeDataFromCloud(options) {
       else clearSyncState();
       localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
       window.lastCloudSyncMode = mode;
+      if (window.__initialFullLoad) {
+        window.__initialFullLoad = false;
+        window.__initialFullLoadFailed = false;
+        if (typeof updateDataLoadingOverlay === "function")
+          updateDataLoadingOverlay();
+      }
 
       // تمرير الشاشة الظاهرة فعلياً حتى تُعاد كتابتها ببيانات المزامنة الجديدة (حذف
       // طالب من قبل المدير، تغيير حالة تحضير...) - بدون تمرير المعرّف هنا لا تُنفَّذ
@@ -1048,6 +1295,11 @@ async function syncAndPurgeDataFromCloud(options) {
         enforceBlockedAccountLogout();
       return mode;
     } catch (err) {
+      if (window.__initialFullLoad) {
+        window.__initialFullLoadFailed = true;
+        if (typeof updateDataLoadingOverlay === "function")
+          updateDataLoadingOverlay();
+      }
       console.warn(
         "لم تتم المزامنة مع Firestore، تم الاعتماد على النسخة المحلية المعتمدة:",
         err,
@@ -1485,15 +1737,13 @@ function setStudentDataStatus(status) {
   }
 }
 
-// الجلسة المحفوظة (بنفس شرط انتهائها بعد ساعتين في checkSavedSession)
+// الجلسة المحفوظة (لا تنتهي بمرور الوقت؛ تنتهي فقط بتسجيل الخروج)
 function readSavedSessionUser() {
   try {
     const user = JSON.parse(
       localStorage.getItem("HALAQAT_SESSION_USER") || "null",
     );
     if (!user) return null;
-    const t = parseInt(localStorage.getItem("HALAQAT_SESSION_TIME") || "0", 10);
-    if (t && Date.now() - t > 2 * 60 * 60 * 1000) return null;
     return user;
   } catch (e) {
     return null;
@@ -1524,14 +1774,17 @@ function replaceStudentSubset(col, sid, serverItems) {
 }
 
 // الإشعارات: نفس المبدأ لكامل المجموعة (الاستهداف يتم في الجهاز حسب الحلقة والطالب)
-function replaceWholeCollection(col, serverItems) {
+// inScope: أي سجلات محلية تخص هذا التحميل (غيرها يبقى كما هو، مثل رسائل المعلمين للإدارة على
+// جهاز يستعمله مدير أيضاً)
+function replaceWholeCollection(col, serverItems, inScope) {
   const local = Array.isArray(window.appStore[col]) ? window.appStore[col] : [];
   const serverIds = new Set(serverItems.map((it) => String(it.id)));
   const now = Date.now();
   window.appStore[col] = local.filter(
     (it) =>
       it &&
-      (serverIds.has(String(it.id)) ||
+      ((inScope && !inScope(it)) ||
+        serverIds.has(String(it.id)) ||
         (typeof it.updatedAt === "number" &&
           now - it.updatedAt < STUDENT_RECENT_LOCAL_WRITE_MS)),
   );
@@ -1596,16 +1849,49 @@ window.startStudentScopedSync = async function (user) {
   };
 
   try {
-    const [stuDoc, userDoc, circlesSnap, settingsSnap, orderSnap, notifSnap] =
+    const [stuDoc, userDoc, circlesSnap, settingsSnap, orderSnap] =
       await Promise.all([
         dbFirestore.collection("students").doc(sid).get(),
         dbFirestore.collection("users").doc(sid).get(),
         dbFirestore.collection("circles").get(),
         dbFirestore.collection("settings").get(),
         dbFirestore.collection("screenOrder").get(),
-        dbFirestore.collection("notifications").get(),
       ]);
     if (!isCurrent()) return false;
+    // الإشعارات: العامة وإشعارات هذا الطالب وحلقاته فقط (لا تُحمَّل رسائل غيره ولا رسائل المعلمين
+    // للإدارة إلى جوال ولي الأمر)
+    const stuData = stuDoc.exists ? stuDoc.data() || {} : {};
+    const myIds = Array.from(
+      new Set(
+        [sid, stuData.nationalId, stuData.phone, stuData.parentPhone]
+          .map((v) => String(v || "").trim())
+          .filter(Boolean),
+      ),
+    ).slice(0, 10);
+    const myCircles = Array.from(
+      new Set(
+        [stuData.circleId]
+          .concat(Array.isArray(stuData.extraCircleIds) ? stuData.extraCircleIds : [])
+          .map((v) => String(v || "").trim())
+          .filter(Boolean),
+      ),
+    ).slice(0, 10);
+    const notifCol = dbFirestore.collection("notifications");
+    const notifQueries = [
+      notifCol.where("recipient", "in", ["all", "students"]).get(),
+      notifCol.where("targetId", "in", myIds).get(),
+    ];
+    if (stuData.name)
+      notifQueries.push(notifCol.where("targetName", "==", String(stuData.name)).get());
+    if (myCircles.length)
+      notifQueries.push(notifCol.where("circleId", "in", myCircles).get());
+    const notifSnaps = await Promise.all(notifQueries);
+    if (!isCurrent()) return false;
+    const notifMap = new Map();
+    notifSnaps.forEach((snap) =>
+      snap.docs.forEach((d) => notifMap.set(d.id, d)),
+    );
+    const notifSnap = { docs: Array.from(notifMap.values()) };
     // سجل الطالب وحسابه: نسخة الخادم هي المرجع (الطالب لا يعدّلهما إلا بوقت الدخول وصورته)
     const takeServerDoc = (col, doc) => {
       if (!doc.exists) return;
@@ -1641,6 +1927,15 @@ window.startStudentScopedSync = async function (user) {
     replaceWholeCollection(
       "notifications",
       notifSnap.docs.map(cloudDocToLocalItem),
+      (n) => {
+        const rec = String(n.recipient || "").trim();
+        return (
+          rec === "all" ||
+          rec === "students" ||
+          rec === "specific_student" ||
+          Boolean(n.circleId)
+        );
+      },
     );
     scheduleStudentPersistAndRender();
   } catch (e) {
@@ -1763,6 +2058,106 @@ window.tryCloudStudentLookupThenRetry = function (identifier, retry) {
   return true;
 };
 
+// هل هذا المستند مسجّل "محذوفاً" نهائياً على هذا الجهاز؟ (شاهد حذف دائم يمنع ظهوره من جديد)
+window.isDocTombstoned = function (col, id) {
+  const has = (state) =>
+    !!(
+      state &&
+      state.tombs &&
+      Array.isArray(state.tombs[col]) &&
+      state.tombs[col].map(String).includes(String(id))
+    );
+  return has(readSyncState()) || has(userLiveState);
+};
+
+// هل بيانات هذا الجهاز موثوقة (مزامنة كاملة سليمة سابقة)؟
+window.isFullDataTrusted = function () {
+  return isDeltaSyncUsable(readSyncState());
+};
+
+// التحقق من حساب المدير أو الشاشة من الخادم نفسه: يُستخدم على جهاز بياناته غير موثوقة (جديد،
+// أو جوال ولي أمر، أو امتلأت ذاكرته) أو حين لا يوجد في الجهاز إلا الحساب الافتراضي. لا يُقبل
+// الرقم الافتراضي 1234 إلا إذا لم يكن في القاعدة أي حساب من هذا النوع أصلاً (تشغيل أول)
+window.verifyPrivilegedLogin = async function (kind, userVal, passVal) {
+  if (!dbFirestore) return { ok: false, reason: "offline" };
+  const role = kind === "admin" ? SAFE_ROLES.ADMIN : SAFE_ROLES.SCREEN;
+  try {
+    let docs = [];
+    if (kind === "admin") {
+      const [byRole, byName] = await Promise.all([
+        dbFirestore.collection("users").where("role", "==", SAFE_ROLES.ADMIN).get(),
+        dbFirestore
+          .collection("users")
+          .where("username", "in", ["123456", "admin"])
+          .get(),
+      ]);
+      const m = new Map();
+      [...byRole.docs, ...byName.docs].forEach((d) => m.set(d.id, d));
+      docs = Array.from(m.values());
+    } else {
+      const snap = await dbFirestore
+        .collection("users")
+        .where("username", "==", "121212")
+        .get();
+      docs = snap.docs;
+    }
+    const roleLessNames = kind === "admin" ? ["123456", "admin"] : ["121212"];
+    const candidates = docs
+      .map(cloudDocToLocalItem)
+      .filter(
+        (u) =>
+          u &&
+          (u.role === role ||
+            (!u.role && roleLessNames.includes(String(u.username)))),
+      )
+      .map((u) => (u.role ? u : { ...u, role }))
+      .sort(
+        (a, b) =>
+          (String(b.username) === userVal) - (String(a.username) === userVal),
+      );
+
+    if (candidates.length === 0) {
+      // لا يوجد في القاعدة حساب من هذا النوع أصلاً: يبقى الحساب الافتراضي كما كان سابقاً
+      const seed = (window.appStore.users || []).find(
+        (u) => u && u._localSeed && u.role === role,
+      );
+      if (seed && passVal === String(seed.pass || "1234"))
+        return { ok: true, user: seed };
+      return { ok: false, reason: "wrong" };
+    }
+
+    const match = candidates.find((u) => String(u.pass || "1234") === passVal);
+    // نسخة الخادم هي المرجع: تُحدَّث في الجهاز، ويُزال الحساب الافتراضي من النوع نفسه
+    if (!Array.isArray(window.appStore.users)) window.appStore.users = [];
+    candidates.forEach((item) => {
+      const idx = window.appStore.users.findIndex(
+        (u) => u && String(u.id) === String(item.id),
+      );
+      if (idx > -1) {
+        const merged = { ...window.appStore.users[idx], ...item };
+        delete merged._localSeed;
+        window.appStore.users[idx] = merged;
+      } else {
+        window.appStore.users.push(item);
+      }
+    });
+    window.appStore.users = window.appStore.users.filter(
+      (u) => !(u && u._localSeed && u.role === role),
+    );
+    saveLocalStore();
+    if (!match) return { ok: false, reason: "wrong" };
+    return {
+      ok: true,
+      user:
+        window.appStore.users.find((u) => String(u.id) === String(match.id)) ||
+        match,
+    };
+  } catch (e) {
+    console.warn("تعذّر التحقق من الحساب في الخادم:", e);
+    return { ok: false, reason: "offline" };
+  }
+};
+
 // دخول مدير أو معلم من جهاز لم تكتمل فيه البيانات بعد (مثلاً جوال ولي أمر، أو التحميل الأول ما
 // زال جارياً): تُنتظر/تُجرى المزامنة المعتادة ثم تُعاد محاولة الدخول مرة واحدة
 let fullDataLoginRetryDone = false;
@@ -1787,14 +2182,20 @@ window.ensureFullDataThenRetry = function (retry) {
 };
 
 // دالة الحفظ السحابي المحمية من الأخطاء وحفظ النسخة المحلية فوراً
-async function saveToCloud(collectionName, docId, data, isDelete = false) {
+async function saveToCloud(
+  collectionName,
+  docId,
+  data,
+  isDelete = false,
+  options = {},
+) {
   if (!collectionName || !docId) return;
   const validDocId = String(docId);
 
   // ختم كل تعديل بوقت حفظه فعلياً - يُستخدم لاحقاً في دمج المزامنة السحابية لتفضيل
   // أحدث نسخة (محلية كانت أو سحابية) بدل تفضيل السحابية دائماً بصورة قد "تُرجع" تعديلاً
   // محلياً حديثاً جداً لحالته القديمة إن قرأت المزامنة الدورية نسخة سحابية لم تتحدّث بعد
-  if (!isDelete && data && typeof data === "object") {
+  if (!isDelete && data && typeof data === "object" && !options.keepLocalStamp) {
     data.updatedAt = Date.now();
   }
 
@@ -1815,9 +2216,14 @@ async function saveToCloud(collectionName, docId, data, isDelete = false) {
         (item) => String(item.id) === validDocId,
       );
       if (idx > -1) {
+        // keepLocalStamp: كتابة جزئية (مثل وقت آخر دخول) لا تجعل نسخة الجهاز تبدو "أحدث" من
+        // نسخة الخادم، حتى تصل تعديلات المدير الأحدث على السجل نفسه ولا تُرفض
+        const patch = options.keepLocalStamp
+          ? { ...data, updatedAt: window.appStore[collectionName][idx].updatedAt }
+          : data;
         window.appStore[collectionName][idx] = {
           ...window.appStore[collectionName][idx],
-          ...data,
+          ...patch,
         };
       } else {
         window.appStore[collectionName].push(data);
@@ -1828,53 +2234,297 @@ async function saveToCloud(collectionName, docId, data, isDelete = false) {
   saveLocalStore();
 
   if (isFirebaseOnline && dbFirestore) {
+    // قائمة الانتظار: يُسجَّل الحفظ أولاً على الجهاز، ولا يُحذف منها إلا بعد تأكيد الخادم. إن
+    // أُغلق البرنامج أو انقطع الاتصال قبل التأكيد يُعاد إرساله تلقائياً لاحقاً (flushPendingWrites)
+    const token = newWriteToken();
+    const pending = queuePendingWrite(
+      collectionName,
+      validDocId,
+      isDelete ? null : data,
+      isDelete,
+      token,
+    );
+    inFlightWriteKeys.set(
+      pending.key,
+      (inFlightWriteKeys.get(pending.key) || 0) + 1,
+    );
     try {
-      if (isDelete) {
-        await dbFirestore.collection(collectionName).doc(validDocId).delete();
-        // تسجيل "شاهد حذف" دائم يمنع عودة هذا السجل مستقبلاً من أي جهاز/تبويب آخر لا
-        // يزال يحمل نسخة محلية قديمة منه عند مزامنته (راجع syncAndPurgeDataFromCloud)
-        if (collectionName !== "deletedTombstones") {
-          const tombId = `${collectionName}__${validDocId}`;
-          await dbFirestore
-            .collection("deletedTombstones")
-            .doc(tombId)
-            .set({
-              collection: collectionName,
-              docId: validDocId,
-              deletedAt: Date.now(),
-              ...(firebase.firestore.FieldValue
-                ? {
-                    [SERVER_STAMP_FIELD]:
-                      firebase.firestore.FieldValue.serverTimestamp(),
-                  }
-                : {}),
-            });
-        }
-      } else if (data) {
-        // تنظيف البيانات من أي حقول غير معرّفة (undefined) لمنع خطأ Firestore الشائع
-        const cleanData = JSON.parse(JSON.stringify(data));
-        // ختم وقت من ساعة الخادم: تعتمد عليه "مزامنة التغييرات فقط" في كل الأجهزة
-        if (firebase.firestore.FieldValue) {
-          cleanData[SERVER_STAMP_FIELD] =
-            firebase.firestore.FieldValue.serverTimestamp();
-        }
-        await dbFirestore
-          .collection(collectionName)
-          .doc(validDocId)
-          .set(cleanData, { merge: true });
-      }
+      await performCloudWrite(collectionName, validDocId, data, isDelete, token);
+      clearPendingWrite(pending);
     } catch (e) {
       console.error(`خطأ أثناء الحفظ في Firestore [${collectionName}]:`, e);
-      // إظهار الخطأ فعلياً للمستخدم بدل فشل صامت لا يلاحظه أحد إلا لاحقاً عندما
-      // "يعود" التعديل لحالته القديمة بصمت تام - هذا كان سبب غموض مشكلة عدم الحفظ
-      alert(
-        `⚠️ تعذّر حفظ هذا التعديل على الخادم السحابي، وقد يعود لحالته السابقة لاحقاً!\n\nالسبب التقني: ${e?.message || e}\n\nيرجى التأكد من اتصال الإنترنت وإعادة المحاولة. إن تكرر ظهور هذه الرسالة أبلغ مطوّر النظام بنصها بالضبط.`,
-      );
+      if (isPermanentWriteError(e)) {
+        // خطأ لن يزول بإعادة المحاولة (صلاحيات أو بيانات غير صالحة): لا يبقى في قائمة الانتظار
+        clearPendingWrite(pending);
+        alert(
+          `⚠️ تعذّر حفظ هذا التعديل على الخادم السحابي، وقد يعود لحالته السابقة لاحقاً!\n\nالسبب التقني: ${e?.message || e}\n\nإن تكرر ظهور هذه الرسالة أبلغ مطوّر النظام بنصها بالضبط.`,
+        );
+      }
+      // غير ذلك (انقطاع أو بطء أو حصة): يبقى في قائمة الانتظار ويُعاد إرساله تلقائياً
       return false;
+    } finally {
+      const left = (inFlightWriteKeys.get(pending.key) || 1) - 1;
+      if (left > 0) inFlightWriteKeys.set(pending.key, left);
+      else inFlightWriteKeys.delete(pending.key);
     }
   }
   return true;
 }
+
+// ==========================================================================
+// قائمة انتظار الحفظ: كل حفظ يُسجَّل على الجهاز حتى يؤكده الخادم، فلا يضيع تحضير أو تسميع إذا
+// أُغلق البرنامج والشبكة ضعيفة. قبل إعادة الإرسال يُقرأ مستند الخادم: إن كان قد عدّله غير هذا
+// الجهاز بعد تسجيل الحفظ في القائمة فلا يُرسل الحفظ القديم (حتى لا يُكتب فوق ما هو أحدث منه).
+// وكل حفظ يحمل علامة سرية (_wt) يُعرف بها أن آخر كتابة في الخادم هي من هذا الجهاز نفسه.
+// ==========================================================================
+const WRITE_TOKEN_FIELD = "_wt";
+// مستندات يجري حفظها الآن في هذه الجلسة: لا تُعيد قائمة الانتظار إرسالها (المكتبة نفسها تتولاها)
+const inFlightWriteKeys = new Map();
+const PENDING_WRITES_KEY = "HALAQAT_PENDING_WRITES_V1";
+const PENDING_MIN_AGE_MS = 15 * 1000;
+let pendingFlushInFlight = null;
+
+function newWriteToken() {
+  return (
+    Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10)
+  );
+}
+
+function readPendingWrites() {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_WRITES_KEY) || "{}") || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writePendingWrites(map) {
+  try {
+    if (Object.keys(map).length)
+      localStorage.setItem(PENDING_WRITES_KEY, JSON.stringify(map));
+    else localStorage.removeItem(PENDING_WRITES_KEY);
+  } catch (e) {}
+  updatePendingWritesIndicator();
+}
+
+window.countPendingWrites = function () {
+  const keys = new Set(Object.keys(readPendingWrites()));
+  inFlightWriteKeys.forEach((_, k) => keys.add(k));
+  return keys.size;
+};
+
+// تسجيل حفظ في القائمة (كتابات متتالية لنفس المستند تُدمج في سجل واحد)
+function queuePendingWrite(col, id, data, isDelete, token) {
+  const map = readPendingWrites();
+  const key = `${col}/${id}`;
+  const prev = map[key];
+  const now = Date.now();
+  let merged = null;
+  if (!isDelete) {
+    let clean = {};
+    try {
+      clean = JSON.parse(JSON.stringify(data || {}));
+    } catch (e) {}
+    merged =
+      prev && !prev.isDelete && prev.data ? { ...prev.data, ...clean } : clean;
+  }
+  const entry = {
+    col,
+    id: String(id),
+    isDelete: !!isDelete,
+    data: merged,
+    firstQueuedAt: prev ? prev.firstQueuedAt : now,
+    tokens: [...((prev && prev.tokens) || []), token].slice(-20),
+    seq: ((prev && prev.seq) || 0) + 1,
+  };
+  map[key] = entry;
+  writePendingWrites(map);
+  return { key, seq: entry.seq };
+}
+
+function clearPendingWrite(pending) {
+  if (!pending) return;
+  const map = readPendingWrites();
+  const entry = map[pending.key];
+  // لا يُحذف إن أُضيف للمستند نفسه حفظ أحدث ما زال ينتظر
+  if (entry && entry.seq === pending.seq) {
+    delete map[pending.key];
+    writePendingWrites(map);
+  }
+}
+
+function isPermanentWriteError(e) {
+  const code = e && e.code;
+  return [
+    "permission-denied",
+    "invalid-argument",
+    "failed-precondition",
+    "out-of-range",
+    "unauthenticated",
+  ].includes(code);
+}
+
+// "شاهد حذف" دائم يمنع عودة السجل المحذوف من أي جهاز ما زال يحمل نسخة قديمة منه
+// (راجع syncAndPurgeDataFromCloud)
+function writeTombstone(col, id) {
+  return dbFirestore
+    .collection("deletedTombstones")
+    .doc(`${col}__${id}`)
+    .set({
+      collection: col,
+      docId: id,
+      deletedAt: Date.now(),
+      ...(firebase.firestore.FieldValue
+        ? {
+            [SERVER_STAMP_FIELD]: firebase.firestore.FieldValue.serverTimestamp(),
+          }
+        : {}),
+    });
+}
+
+async function performCloudWrite(col, id, data, isDelete, token) {
+  if (isDelete) {
+    // الشاهد أولاً ثم الحذف: إن انقطع الاتصال بين الخطوتين لا يعود السجل المحذوف
+    if (col !== "deletedTombstones") await writeTombstone(col, id);
+    await dbFirestore.collection(col).doc(id).delete();
+  } else if (data) {
+    // تنظيف البيانات من أي حقول غير معرّفة (undefined) لمنع خطأ Firestore الشائع
+    const cleanData = JSON.parse(JSON.stringify(data));
+    // ختم وقت من ساعة الخادم: تعتمد عليه "مزامنة التغييرات فقط" في كل الأجهزة
+    if (firebase.firestore.FieldValue) {
+      cleanData[SERVER_STAMP_FIELD] =
+        firebase.firestore.FieldValue.serverTimestamp();
+    }
+    if (token) cleanData[WRITE_TOKEN_FIELD] = token;
+    await dbFirestore.collection(col).doc(id).set(cleanData, { merge: true });
+  }
+}
+
+// إعادة إرسال ما في القائمة (عند فتح البرنامج، وعند عودة الاتصال، وكل دقيقة ما دامت غير فارغة)
+window.flushPendingWrites = function () {
+  if (pendingFlushInFlight) return pendingFlushInFlight;
+  pendingFlushInFlight = (async () => {
+    await null;
+    try {
+      if (!isFirebaseOnline || !dbFirestore) return;
+      const map = readPendingWrites();
+      const now = Date.now();
+      let droppedCount = 0;
+      for (const key of Object.keys(map)) {
+        const entry = map[key];
+        if (!entry || now - (entry.firstQueuedAt || 0) < PENDING_MIN_AGE_MS)
+          continue;
+        if (inFlightWriteKeys.has(key)) continue;
+        const pending = { key, seq: entry.seq };
+        try {
+          const ref = dbFirestore.collection(entry.col).doc(entry.id);
+          const snap = await ref.get();
+          if (snap.exists) {
+            const d = snap.data() || {};
+            // عُدّل في الخادم بعد هذا الحفظ (وقت آخر دخول لا يغيّر وقت التعديل فلا يُعدّ تعارضاً):
+            // لا يُكتب الحفظ القديم فوق ما هو أحدث منه
+            const serverUpd = typeof d.updatedAt === "number" ? d.updatedAt : 0;
+            const ourUpd =
+              entry.data && typeof entry.data.updatedAt === "number"
+                ? entry.data.updatedAt
+                : 0;
+            if (serverUpd && ourUpd && serverUpd > ourUpd) {
+              console.warn("تُرك حفظ قديم لأن في الخادم نسخة أحدث:", key);
+              droppedCount++;
+              clearPendingWrite(pending);
+              continue;
+            }
+          } else if (entry.isDelete) {
+            // حُذف المستند: يُتأكد من وجود "شاهد الحذف" (لو انقطع الاتصال بين الخطوتين)
+            if (entry.col !== "deletedTombstones") {
+              const tomb = await dbFirestore
+                .collection("deletedTombstones")
+                .doc(`${entry.col}__${entry.id}`)
+                .get();
+              if (!tomb.exists) await writeTombstone(entry.col, entry.id);
+            }
+            clearPendingWrite(pending);
+            continue;
+          } else {
+            // مستند غير موجود: لا يُعاد إنشاؤه إن كان قد حُذف نهائياً
+            const tomb = await dbFirestore
+              .collection("deletedTombstones")
+              .doc(`${entry.col}__${entry.id}`)
+              .get();
+            if (tomb.exists) {
+              clearPendingWrite(pending);
+              continue;
+            }
+          }
+          // مباشرة قبل الإرسال: إن حُفظ للمستند نفسه شيء جديد أثناء الانتظار (أو يجري حفظه الآن)
+          // يُترك، لأن الحفظ الأحدث هو الذي يُرسل
+          const latest = readPendingWrites()[key];
+          if (!latest || latest.seq !== entry.seq || inFlightWriteKeys.has(key))
+            continue;
+          const token = newWriteToken();
+          await performCloudWrite(
+            entry.col,
+            entry.id,
+            entry.data,
+            entry.isDelete,
+            token,
+          );
+          clearPendingWrite(pending);
+        } catch (e) {
+          if (isPermanentWriteError(e)) clearPendingWrite(pending);
+          else break; // ما زال الاتصال متعذراً: المحاولة لاحقاً
+        }
+      }
+      if (droppedCount > 0) {
+        alert(
+          `⚠️ لم يُرفع (${droppedCount}) تعديل قديم من هذا الجهاز (كان محفوظاً عليه وقت ضعف الاتصال)، لأن جهازاً آخر عدّل نفس السجل بعده.\n\nيرجى مراجعة ما سجّلته مؤخراً والتأكد منه.`,
+        );
+      }
+    } finally {
+      pendingFlushInFlight = null;
+      updatePendingWritesIndicator();
+    }
+  })();
+  return pendingFlushInFlight;
+};
+
+// علامة صغيرة تظهر ما دامت هناك تعديلات لم تصل للخادم بعد
+function updatePendingWritesIndicator() {
+  try {
+    const all = Object.values(readPendingWrites());
+    const now = Date.now();
+    const count = all.filter((e) => now - (e.firstQueuedAt || 0) > 4000).length;
+    if (all.length > count) setTimeout(updatePendingWritesIndicator, 4500);
+    let el = document.getElementById("pending-writes-indicator");
+    if (!count || !window.currentUser) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement("button");
+      el.id = "pending-writes-indicator";
+      el.type = "button";
+      el.style.cssText =
+        "position:fixed; bottom:12px; left:12px; z-index:8000; background:#fff8e1; color:#8d6e00; border:1px solid #f9a825; border-radius:20px; padding:6px 12px; font-weight:800; font-size:0.8rem; box-shadow:0 2px 8px rgba(0,0,0,0.15); cursor:pointer;";
+      el.onclick = () => window.flushPendingWrites();
+      document.body.appendChild(el);
+    }
+    el.textContent = `⏳ لم يُرفع بعد (${count}) — سيُرفع تلقائياً`;
+  } catch (e) {}
+}
+window.updatePendingWritesIndicator = updatePendingWritesIndicator;
+
+window.addEventListener("online", () => window.flushPendingWrites());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") window.flushPendingWrites();
+});
+setInterval(() => {
+  if (Object.keys(readPendingWrites()).length) window.flushPendingWrites();
+}, 60 * 1000);
+setTimeout(() => {
+  updatePendingWritesIndicator();
+  window.flushPendingWrites();
+}, 4000);
 
 // تسجيل العمليات
 let __lastLogSignature = null;

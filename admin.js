@@ -385,11 +385,11 @@ window.renderTeacherLogsTable = function () {
     html += `
       <tr>
         <td style="text-align: center;">${idx + 1}</td>
-        <td dir="ltr" style="text-align: center; font-size: 0.85rem; font-weight: 700;">${formatHijriDate(item.date)} (${item.time})</td>
-        <td style="font-weight: 700; color: var(--primary-brown);">${item.teacherName}</td>
-        <td><span class="badge badge-active">${item.action}</span></td>
-        <td><span style="font-weight: 600;">${item.circleName || "—"}</span></td>
-        <td style="text-align: right; font-size: 0.88rem; line-height: 1.4;">${item.details}</td>
+        <td dir="ltr" style="text-align: center; font-size: 0.85rem; font-weight: 700;">${escapeHtml(formatHijriDate(item.date))} (${escapeHtml(item.time)})</td>
+        <td style="font-weight: 700; color: var(--primary-brown);">${escapeHtml(item.teacherName)}</td>
+        <td><span class="badge badge-active">${escapeHtml(item.action)}</span></td>
+        <td><span style="font-weight: 600;">${escapeHtml(item.circleName) || "—"}</span></td>
+        <td style="text-align: right; font-size: 0.88rem; line-height: 1.4;">${escapeHtml(item.details)}</td>
       </tr>
     `;
   });
@@ -459,7 +459,7 @@ window.buildOfficialPrintChrome = function (
     <table style="width: 100%; border-collapse: collapse; border-bottom: 2px double #2E657E; padding-bottom: 0.7rem; margin-bottom: 1rem;" role="presentation">
       <tr>
         <td style="border: none; width: 130px; text-align: right; padding-right: 10px; vertical-align: middle;">
-          ${rightSubText ? `<div style="font-weight:800; color:#816105; font-size:0.8rem; white-space: nowrap;">${rightSubText}</div>` : ""}
+          ${rightSubText ? `<div style="font-weight:800; color:#816105; font-size:0.8rem; white-space: nowrap;">${escapeHtml(rightSubText)}</div>` : ""}
         </td>
         <td style="border: none; text-align: center; vertical-align: middle;">
           <div style="display: table; max-width: 90%; margin: 0 auto; border: 1.5px solid #C9A227; border-radius: 6px; padding: 0.2rem 0.9rem; background: #DDECF3;">
@@ -470,7 +470,7 @@ window.buildOfficialPrintChrome = function (
         <td style="border: none; width: 130px; text-align: left; padding-left: 10px; vertical-align: middle;">
           ${
             leftSubText
-              ? `<div style="font-weight:800; color:#816105; font-size:0.78rem; white-space: normal; word-wrap: break-word; overflow-wrap: break-word;">${leftSubText}</div>`
+              ? `<div style="font-weight:800; color:#816105; font-size:0.78rem; white-space: normal; word-wrap: break-word; overflow-wrap: break-word;">${escapeHtml(leftSubText)}</div>`
               : `<div style="font-weight:800; color:#816105; font-size:0.78rem;">${dateDisplay}<br>${timeDisplay}</div>`
           }
         </td>
@@ -1178,10 +1178,10 @@ window.openDashboardDetailsModal = function (type) {
       html += `
         <tr>
           <td style="text-align: center;">${idx + 1}</td>
-          <td style="font-weight: 700;">${s.name}</td>
-          <td>${s.nationalId || "—"}</td>
-          <td>${s.parentPhone || s.phone || "—"}</td>
-          <td>${circle ? circle.name : "غير مسجل"}</td>
+          <td style="font-weight: 700;">${escapeHtml(s.name)}</td>
+          <td>${escapeHtml(s.nationalId) || "—"}</td>
+          <td>${escapeHtml(s.parentPhone || s.phone) || "—"}</td>
+          <td>${circle ? escapeHtml(circle.name) : "غير مسجل"}</td>
           <td dir="ltr" style="text-align: right;">${formatHijriInText(s.lastLogin) || "لم يدخل بعد"}</td>
           <td><span class="badge badge-active">نشط</span></td>
         </tr>
@@ -2332,7 +2332,7 @@ window.updateTeacherAttendanceNotes = function (teacherId, notesVal) {
   if (typeof saveLocalStore === "function") saveLocalStore();
 };
 
-window.markAllTeachersPresent = function () {
+window.markAllTeachersPresent = async function () {
   const dateVal =
     document.getElementById("teacher-attendance-date-select")?.value ||
     new Date().toISOString().split("T")[0];
@@ -2340,43 +2340,95 @@ window.markAllTeachersPresent = function () {
     hour: "2-digit",
     minute: "2-digit",
   });
-  const teachers = window.appStore?.teachers || [];
+  const teachers = (window.appStore?.teachers || []).filter(
+    (t) => t.status !== "suspended",
+  );
   const directorObj = { id: "admin_main" };
   const allToMark = [directorObj, ...teachers];
 
   if (!window.appStore.teacherAttendance)
     window.appStore.teacherAttendance = [];
 
+  const dayLabel =
+    typeof formatHijriDate === "function" ? formatHijriDate(dateVal) : dateVal;
+  const dow = new Date(dateVal + "T00:00:00").getDay();
+  const extraDayNote =
+    dow === 5 || dow === 6
+      ? "\n\n⚠️ هذا اليوم جمعة أو سبت، وحضوره يُحسب يوماً إضافياً مدفوعاً في المسير."
+      : "";
+  if (
+    !confirm(
+      `تسجيل حضور كل من لم تُسجَّل له حالة في يوم (${dayLabel})؟\nمن سُجّلت له حالة (غائب أو مستأذن أو متأخر) يبقى كما هو.${extraDayNote}`,
+    )
+  )
+    return;
+
+  // حالات هذا اليوم من الخادم أولاً (قد يكون سجّلها معلم بنفسه أو جهاز آخر ولم تصل لهذا الجهاز بعد)
+  try {
+    if (typeof dbFirestore === "undefined" || !dbFirestore)
+      throw new Error("offline");
+    const snap = await Promise.race([
+      dbFirestore
+        .collection("teacherAttendance")
+        .where("date", "==", dateVal)
+        .get(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 10000)),
+    ]);
+    mergeCloudItemsIntoLocal(
+      "teacherAttendance",
+      snap.docs.map(cloudDocToLocalItem),
+      null,
+    );
+  } catch (e) {
+    alert(
+      "📶 تعذّر التأكد من حالات هذا اليوم في الخادم الآن، فلم يُسجَّل شيء. تأكد من الإنترنت ثم أعد المحاولة.",
+    );
+    return;
+  }
+
+  let marked = 0;
+  let kept = 0;
   allToMark.forEach((t) => {
     const recordId = `t_att_${t.id}_${dateVal}`;
-    let record = window.appStore.teacherAttendance.find(
+    const record = window.appStore.teacherAttendance.find(
       (a) => a.id === recordId,
     );
-    if (!record) {
-      record = {
+    if (record && record.status) {
+      kept++;
+      return;
+    }
+    const fresh = {
+      id: recordId,
+      teacherId: t.id,
+      date: dateVal,
+      time: nowTime,
+      status: "present",
+      notes: (record && record.notes) || "تحضير يدوي جماعي من المدير",
+      updatedBy: "admin",
+      createdAt: (record && record.createdAt) || Date.now(),
+    };
+    if (record) Object.assign(record, fresh);
+    else window.appStore.teacherAttendance.push(fresh);
+    marked++;
+    if (typeof saveToCloud === "function") {
+      saveToCloud("teacherAttendance", recordId, {
         id: recordId,
         teacherId: t.id,
         date: dateVal,
         time: nowTime,
         status: "present",
-        notes: "تحضير يدوي جماعي من المدير",
+        notes: fresh.notes,
         updatedBy: "admin",
-        createdAt: Date.now(),
-      };
-      window.appStore.teacherAttendance.push(record);
-    } else {
-      record.status = "present";
-      if (!record.time) record.time = nowTime;
-      record.updatedBy = "admin";
-    }
-    if (typeof saveToCloud === "function") {
-      saveToCloud("teacherAttendance", record.id, record);
+      });
     }
   });
 
   if (typeof saveLocalStore === "function") saveLocalStore();
   renderTeachersAttendanceTable();
-  alert("✅ تم تسجيل حضور المدير وجميع المعلمين بنجاح لهذا اليوم!");
+  alert(
+    `✅ تم تسجيل حضور (${marked}).` +
+      (kept ? `\nوبقي (${kept}) كما هم لأن لهم حالة مسجّلة.` : ""),
+  );
 };
 
 // إدارة الطلاب
@@ -2746,16 +2798,39 @@ window.handleBulkCircleSubmit = function (e) {
   const selectedIds = Array.from(
     document.querySelectorAll(".student-row-cb:checked"),
   ).map((cb) => cb.value);
+  // "إضافة": يبقى الطالب في حلقته وتُضاف الحلقة الجديدة حلقةً إضافية. "نقل": تتغيّر حلقته
+  // الأساسية (وتُزال الجديدة من إضافياته إن كانت فيها). يُرسل حقلا الحلقة فقط
+  const actionType =
+    document.getElementById("bulk-circle-action-type")?.value || "assign";
+  let changedCount = 0;
   (window.appStore?.students || []).forEach((s) => {
-    if (selectedIds.includes(s.id)) {
+    if (!selectedIds.includes(s.id)) return;
+    const extras = Array.isArray(s.extraCircleIds) ? s.extraCircleIds : [];
+    if (actionType === "transfer") {
+      if (s.circleId === circleId && !extras.includes(circleId)) return;
       s.circleId = circleId;
-      if (typeof saveToCloud === "function") saveToCloud("students", s.id, s);
+      s.extraCircleIds = extras.filter((id) => id !== circleId);
+    } else {
+      if (s.circleId === circleId || extras.includes(circleId)) return;
+      if (!s.circleId) s.circleId = circleId;
+      else s.extraCircleIds = [...extras, circleId];
     }
+    changedCount++;
+    if (typeof saveToCloud === "function")
+      saveToCloud("students", s.id, {
+        id: s.id,
+        circleId: s.circleId,
+        extraCircleIds: s.extraCircleIds || [],
+      });
   });
 
   if (typeof saveLocalStore === "function") saveLocalStore();
   closeModal("modal-bulk-circle");
-  alert(`✅ تم تعيين (${selectedIds.length}) طالب في الحلقة المحددة بنجاح!`);
+  alert(
+    actionType === "transfer"
+      ? `✅ تم نقل (${changedCount}) طالب إلى الحلقة المحددة.`
+      : `✅ تمت إضافة (${changedCount}) طالب إلى الحلقة المحددة، مع بقائهم في حلقاتهم.`,
+  );
   renderStudentsTable();
 };
 
@@ -3528,7 +3603,17 @@ window.setStudentAttendance = async function (studentId, status) {
   // هل وصل التعديل فعلاً للخادم أم لا، بدل افتراض النجاح دائماً بصمت
   let saveOk = true;
   if (typeof saveToCloud === "function") {
-    saveOk = await saveToCloud("attendance", record.id, record);
+    // الحالة فقط، لا نسخة الجوال كاملة ولا الملاحظة الافتراضية: كانت ملاحظة المدير تُمسح إن
+    // كانت نسخة هذا الجوال قديمة أو لا تحوي السجل أصلاً
+    const attPatch = {
+      id: record.id,
+      studentId: record.studentId,
+      circleId: record.circleId,
+      date: record.date,
+      status: record.status,
+      updatedBy: record.updatedBy,
+    };
+    saveOk = await saveToCloud("attendance", record.id, attPatch);
   }
 
   if (typeof saveLocalStore === "function") saveLocalStore();
@@ -3603,7 +3688,14 @@ window.updateAttendanceNotes = function (studentId, notesVal) {
   }
 
   if (typeof saveToCloud === "function")
-    saveToCloud("attendance", record.id, record);
+    saveToCloud("attendance", record.id, {
+      id: record.id,
+      studentId: record.studentId,
+      circleId: record.circleId,
+      date: record.date,
+      notes: notesVal,
+      updatedBy: "admin",
+    });
   if (typeof saveLocalStore === "function") saveLocalStore();
 };
 
@@ -3919,7 +4011,7 @@ window.generateTestsReport = function () {
   );
   const chrome = window.buildOfficialPrintChrome(
     "سجل الاختبارات والنتائج",
-    circle ? escapeHtml(circle.name) : "كل الحلقات",
+    circle ? circle.name : "كل الحلقات",
     "",
     "",
   );
@@ -4387,8 +4479,8 @@ window.renderTamayuzBoard = function () {
 
     html += `
       <tr>
-        <td style="font-weight: 800;">${isTrophyWinner ? "🏆 " : "⭐ "}${stu.name}</td>
-        <td><span style="font-weight: 600; color: var(--text-dark);">${circleName}</span></td>
+        <td style="font-weight: 800;">${isTrophyWinner ? "🏆 " : "⭐ "}${escapeHtml(stu.name)}</td>
+        <td><span style="font-weight: 600; color: var(--text-dark);">${escapeHtml(circleName)}</span></td>
         <td><span class="badge badge-active">100% (حضور 4 / 4 أيام)</span></td>
         <td><span class="badge badge-active">متقن (ممتاز)</span></td>
         <td><span class="badge" style="background:#805333; color:#fff;">${isTrophyWinner ? "الكأس 🏆" : `متميز #${idx + 1}`}</span></td>
@@ -4860,8 +4952,8 @@ window.renderScreenView = function () {
                   : `<span class="text-muted" style="font-size:0.8rem;" title="الكأس متاح فقط لأول طالب في كل حلقة">—</span>`
               }
             </td>
-            <td style="font-weight: 700;">${stu.name}</td>
-            <td>${circleName}</td>
+            <td style="font-weight: 700;">${escapeHtml(stu.name)}</td>
+            <td>${escapeHtml(circleName)}</td>
             <td><span class="badge badge-active">متميز (حضور 100% وممتاز)</span></td>
             <td style="text-align: center;">
               <button class="btn btn-outline-brown btn-sm" onclick="moveScreenStudentUp(${idx})" ${idx === 0 ? "disabled" : ""}>⬆️ للأعلى</button>
@@ -5380,6 +5472,17 @@ window.handleSelfRegistration = function (e) {
     document.getElementById("reg-residence")?.value || ""
   ).trim();
 
+  // استمارة عامة بلا دخول: لا تُقبل رموز الصفحات ولا النصوص الطويلة جداً
+  const regTexts = [name, nationalId, hifzAmount, parentName, parentPhone, residence];
+  if (regTexts.some((v) => /[<>"'`]/.test(v))) {
+    alert("⚠️ يرجى عدم استخدام الرموز < > \" ' ` في خانات الاستمارة.");
+    return false;
+  }
+  if (regTexts.some((v) => v.length > 120)) {
+    alert("⚠️ أحد الحقول أطول من المسموح، يرجى الاختصار.");
+    return false;
+  }
+
   let parentRelation = "أب";
   const relRadio = document.querySelector(
     'input[name="reg_parent_relation"]:checked',
@@ -5437,6 +5540,16 @@ window.renderNotificationsView = function () {
 
     let allNotifs = window.appStore?.notifications || [];
 
+    if (user && user.role === "student") {
+      const stu =
+        (window.appStore?.students || []).find((s) => s.id === user.id) || user;
+      allNotifs = allNotifs.filter(
+        (n) =>
+          typeof isNotificationForStudent === "function" &&
+          isNotificationForStudent(n, stu),
+      );
+    }
+
     if (isTeacherViewer) {
       const teacherObj = (window.appStore?.teachers || []).find(
         (t) =>
@@ -5475,10 +5588,10 @@ window.renderNotificationsView = function () {
         .map(
           (n) => `
           <div class="notification-item-card mb-2 p-3" style="background: #fafcfb; border: 1px solid var(--border-color); border-radius: 8px;">
-            <h4 style="font-weight: 800; color: var(--primary-brown); margin-bottom: 4px;">${n.title}</h4>
-            <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 6px;">${n.body}</p>
+            <h4 style="font-weight: 800; color: var(--primary-brown); margin-bottom: 4px;">${escapeHtml(n.title)}</h4>
+            <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 6px;">${escapeHtml(n.body)}</p>
             <div class="flex-between" style="font-size: 0.75rem; color: #888;">
-              <span>من: ${n.sender || "الإدارة"}</span>
+              <span>من: ${escapeHtml(n.sender) || "الإدارة"}</span>
               <span>${escapeHtml(n.createdAt ? formatHijriDate(n.createdAt) : formatHijriInText(n.date || ""))}</span>
             </div>
           </div>
@@ -5541,7 +5654,7 @@ window.handleRecipientTypeChange = function (selectEl) {
     (window.appStore?.students || [])
       .filter((s) => s.status === "active")
       .forEach((s) => {
-        opts += `<option value="${s.id}" data-name="${s.name}">${s.name} (${getCircleName(s.circleId)})</option>`;
+        opts += `<option value="${escapeHtml(s.id)}" data-name="${escapeHtml(s.name)}">${escapeHtml(s.name)} (${escapeHtml(getCircleName(s.circleId))})</option>`;
       });
     specificSelect.innerHTML = opts;
   } else {
@@ -6112,7 +6225,14 @@ window.savePayrollField = function (teacherId, month, field, value) {
   rec.updatedBy = window.currentUser?.name || "";
   rec.updatedAt = Date.now();
 
-  if (typeof saveToCloud === "function") saveToCloud("payroll", id, rec);
+  if (typeof saveToCloud === "function")
+    saveToCloud("payroll", id, {
+      id,
+      teacherId,
+      month,
+      [field]: rec[field],
+      updatedBy: rec.updatedBy,
+    });
   if (typeof saveLocalStore === "function") saveLocalStore();
   renderPayrollTable();
 };

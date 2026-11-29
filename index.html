@@ -42,7 +42,7 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=2026-11-21-01" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
@@ -1224,15 +1224,17 @@
                     type="button"
                     class="btn btn-primary btn-sm"
                     onclick="openBulkCircleModal('assign')"
+                    title="يبقى الطالب في حلقته وتُضاف له حلقة أخرى"
                   >
-                    ➕ إضافة لحلقة
+                    ➕ إضافة لحلقة (يبقى في حلقته)
                   </button>
                   <button
                     type="button"
                     class="btn btn-outline-brown btn-sm"
                     onclick="openBulkCircleModal('transfer')"
+                    title="تتغيّر حلقة الطالب الأساسية"
                   >
-                    🔄 نقل لحلقة
+                    🔄 نقل لحلقة أخرى
                   </button>
                   <button
                     type="button"
@@ -2412,6 +2414,25 @@
                 🔄 مزامنة كاملة الآن
               </button>
               <small class="text-muted" id="manual-sync-status"></small>
+            </div>
+          </div>
+          <div class="card nav-admin-only mb-3" id="admin-publish-update-card">
+            <div class="card-header">
+              <h3>📢 تحديث كل الأجهزة</h3>
+              <p class="theme-card-hint">
+                بعد رفع نسخة جديدة تتحدّث الأجهزة تلقائياً. هذا الزر للأجهزة التي
+                ما زالت مفتوحة على نسخة قديمة جداً: اضغطه مرة واحدة بعد 30 دقيقة
+                على الأقل من رفع الملفات.
+              </p>
+            </div>
+            <div class="flex-align-gap" style="flex-wrap: wrap; padding: 0 1.2rem 1rem">
+              <button
+                class="btn btn-outline-brown"
+                onclick="publishAppUpdateToAllDevices()"
+              >
+                📢 تحديث كل الأجهزة الآن
+              </button>
+              <small class="text-muted" id="publish-update-status"></small>
             </div>
           </div>
           <div class="card nav-admin-only" id="admin-theme-card">
@@ -4466,12 +4487,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js"></script>
-    <script src="firebase.js"></script>
-    <script src="tasmeea.js"></script>
-    <script src="admin.js"></script>
-    <script src="reports.js"></script>
-    <script src="app.js"></script>
-    <script src="pwa-notifications.js"></script>
+    <script src="config.js?v=2026-11-21-01"></script>
+    <script src="firebase.js?v=2026-11-21-01"></script>
+    <script src="tasmeea.js?v=2026-11-21-01"></script>
+    <script src="admin.js?v=2026-11-21-01"></script>
+    <script src="reports.js?v=2026-11-21-01"></script>
+    <script src="app.js?v=2026-11-21-01"></script>
+    <script src="pwa-notifications.js?v=2026-11-21-01"></script>
   </body>
 </html>

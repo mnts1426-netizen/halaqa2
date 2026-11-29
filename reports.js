@@ -476,7 +476,9 @@ function generateReport() {
     const studentObj = (window.appStore.students || []).find(
       (s) => s.id === selectedStudentId,
     );
-    const studentName = studentObj ? studentObj.name : "";
+    const studentName = studentObj
+      ? markInactiveStudentName(studentObj).name
+      : "";
     headerRightText = studentName || selectedCircleName;
 
     const studentDailyPeriodText =
