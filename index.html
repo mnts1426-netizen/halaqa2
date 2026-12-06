@@ -42,12 +42,22 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css?v=2026-12-06-01" />
+    <link rel="stylesheet" href="style.css?v=2026-12-06-02" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
         var savedAppTheme = localStorage.getItem("HALAQAT_APP_THEME");
-        if (["islamic", "modern", "heritage"].indexOf(savedAppTheme) !== -1) {
+        if (
+          [
+            "islamic",
+            "modern",
+            "heritage",
+            "night",
+            "sky",
+            "olive",
+            "burgundy",
+          ].indexOf(savedAppTheme) !== -1
+        ) {
           document.documentElement.setAttribute("data-app-theme", savedAppTheme);
         }
       } catch (e) {}
@@ -2536,6 +2546,78 @@
                   ><small>ورق عتيق وإطارات مزدوجة</small></span
                 >
               </label>
+              <label class="theme-choice" for="theme-choice-night">
+                <input
+                  type="radio"
+                  name="app-theme-choice"
+                  id="theme-choice-night"
+                  value="night"
+                  onchange="previewAppTheme(this.value)"
+                />
+                <span class="theme-swatches"
+                  ><i style="background: #0a1117"></i
+                  ><i style="background: #2a8592"></i
+                  ><i style="background: #16212a"></i
+                ></span>
+                <span class="theme-choice-text"
+                  ><b>ليلي داكن</b
+                  ><small>خلفية داكنة مريحة للعين ليلاً</small></span
+                >
+              </label>
+              <label class="theme-choice" for="theme-choice-sky">
+                <input
+                  type="radio"
+                  name="app-theme-choice"
+                  id="theme-choice-sky"
+                  value="sky"
+                  onchange="previewAppTheme(this.value)"
+                />
+                <span class="theme-swatches"
+                  ><i style="background: #2f7fb5"></i
+                  ><i style="background: #ffffff"></i
+                  ><i style="background: #eef5fa"></i
+                ></span>
+                <span class="theme-choice-text"
+                  ><b>أزرق سماوي هادئ</b
+                  ><small>أزرق فاتح هادئ ومساحات بيضاء</small></span
+                >
+              </label>
+              <label class="theme-choice" for="theme-choice-olive">
+                <input
+                  type="radio"
+                  name="app-theme-choice"
+                  id="theme-choice-olive"
+                  value="olive"
+                  onchange="previewAppTheme(this.value)"
+                />
+                <span class="theme-swatches"
+                  ><i style="background: #3b4524"></i
+                  ><i style="background: #a8893d"></i
+                  ><i style="background: #f1f0e5"></i
+                ></span>
+                <span class="theme-choice-text"
+                  ><b>أخضر زيتوني طبيعي</b
+                  ><small>ألوان الطبيعة وزخرفة أغصان</small></span
+                >
+              </label>
+              <label class="theme-choice" for="theme-choice-burgundy">
+                <input
+                  type="radio"
+                  name="app-theme-choice"
+                  id="theme-choice-burgundy"
+                  value="burgundy"
+                  onchange="previewAppTheme(this.value)"
+                />
+                <span class="theme-swatches"
+                  ><i style="background: #4a1020"></i
+                  ><i style="background: #c09a4a"></i
+                  ><i style="background: #f4eeeb"></i
+                ></span>
+                <span class="theme-choice-text"
+                  ><b>عنابي فاخر</b
+                  ><small>عنابي عميق بلمسات ذهبية</small></span
+                >
+              </label>
             </div>
             <div class="theme-actions">
               <button
@@ -2819,12 +2901,16 @@
               <thead>
                 <tr>
                   <th>المعلمة</th>
+                  <th>تداوم 5 أيام</th>
                   <th>المكافأة الأساسية (شهرياً)</th>
-                  <th>اليومية</th>
+                  <th>أيام الدوام في الشهر</th>
+                  <th>المستحق في اليوم</th>
                   <th>أيام الحضور</th>
+                  <th>الأيام الإضافية</th>
                   <th>أيام الغياب</th>
                   <th>أيام الاستئذان</th>
                   <th>الزيادة</th>
+                  <th>الخصم</th>
                   <th>الإجمالي المستحق</th>
                 </tr>
               </thead>
@@ -4600,12 +4686,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js?v=2026-12-06-01"></script>
-    <script src="firebase.js?v=2026-12-06-01"></script>
-    <script src="tasmeea.js?v=2026-12-06-01"></script>
-    <script src="admin.js?v=2026-12-06-01"></script>
-    <script src="reports.js?v=2026-12-06-01"></script>
-    <script src="app.js?v=2026-12-06-01"></script>
-    <script src="pwa-notifications.js?v=2026-12-06-01"></script>
+    <script src="config.js?v=2026-12-06-02"></script>
+    <script src="firebase.js?v=2026-12-06-02"></script>
+    <script src="tasmeea.js?v=2026-12-06-02"></script>
+    <script src="admin.js?v=2026-12-06-02"></script>
+    <script src="reports.js?v=2026-12-06-02"></script>
+    <script src="app.js?v=2026-12-06-02"></script>
+    <script src="pwa-notifications.js?v=2026-12-06-02"></script>
   </body>
 </html>

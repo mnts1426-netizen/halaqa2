@@ -460,7 +460,16 @@ function loadInitialData() {
 
 // هوية المنصة (يختارها المدير من الإعدادات): classic = الهوية الحالية بلا تغيير.
 // تُحفظ في مستند مستقل (meta/appTheme) وتصل لكل الأجهزة المفتوحة فوراً عند الحفظ
-const APP_THEMES = ["classic", "islamic", "modern", "heritage"];
+const APP_THEMES = [
+  "classic",
+  "islamic",
+  "modern",
+  "heritage",
+  "night",
+  "sky",
+  "olive",
+  "burgundy",
+];
 const APP_THEME_STORAGE_KEY = "HALAQAT_APP_THEME";
 window.savedAppTheme = "classic";
 
@@ -508,7 +517,7 @@ function watchAppTheme() {
 }
 
 // رقم إصدار هذه النسخة: يجب أن يطابق ما في ملف version.json المرفوع معها
-const APP_BUILD_VERSION = "2026-12-06-01";
+const APP_BUILD_VERSION = "2026-12-06-02";
 window.APP_BUILD_VERSION = APP_BUILD_VERSION;
 
 // مقارنة رقمين بصيغة السنة-الشهر-اليوم-الرقم: موجب إن كان الأول أحدث

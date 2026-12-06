@@ -1993,6 +1993,242 @@ body.screen-only-mode #view-screen #mosque-screen-grid {
     --t-display-font: "Aref Ruqaa", "Amiri", serif;
   }
 
+  /* ---------- 4) ليلي داكن ---------- */
+  html[data-app-theme="night"] {
+    color-scheme: dark;
+    --primary-teal: #2a8592;
+    --primary-teal-dark: #1d6772;
+    --primary-teal-light: #1c2f38;
+    --primary-teal-subtle: #172630;
+    --accent-gold: #d4b25c;
+    --accent-gold-dark: #e2c477;
+    --accent-gold-light: #2a2618;
+    --accent-gold-border: #5b4d27;
+    --wood-brown: #cfae82;
+    --wood-brown-dark: #e3c79f;
+    --wood-brown-light: #29231c;
+    --accent-slate: #a7b4be;
+    --accent-slate-light: #1a2630;
+    --primary-brown: #74c7d2;
+    --primary-dark: #a6dde4;
+    --primary-light: #1c2f38;
+    --primary-emerald: #2a8592;
+    --primary-emerald-dark: #1d6772;
+    --primary-emerald-light: #1c2f38;
+    --primary-navy: #2a8592;
+    --primary-navy-dark: #1d6772;
+    --primary-blue: #2a8592;
+    --bg-main: #0e161d;
+    --bg-card: #16212a;
+    --bg-card-subtle: #1a2630;
+    --bg-soft-panel: #1a2630;
+    --border-color: #2a3945;
+    --border-color-hover: #3c4e5c;
+    --text-dark: #e8eef3;
+    --text-secondary: #c6d1d9;
+    --text-muted: #91a2af;
+    --status-green-bg: #123429;
+    --status-green-text: #6ee7b7;
+    --status-green-border: #1f5a47;
+    --status-red-bg: #3a1a22;
+    --status-red-text: #fda4af;
+    --status-red-border: #6b2a37;
+    --status-yellow-bg: #362b12;
+    --status-yellow-text: #fcd34d;
+    --status-yellow-border: #6b5520;
+    --font-family: "Tajawal", "Cairo", sans-serif;
+    --shadow-subtle: none;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --shadow-card-hover: 0 10px 22px -10px rgba(0, 0, 0, 0.7);
+    --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+
+    --t-surface: #16212a;
+    --t-surface-2: #1b2832;
+    --t-input-bg: #101a22;
+    --t-row-alt: #1a2630;
+    --t-side-bg: #0a1117;
+    --t-side-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%23FFFFFF'%3E%3Ccircle cx='9' cy='12' r='0.9' fill-opacity='0.22'/%3E%3Ccircle cx='41' cy='6' r='0.6' fill-opacity='0.16'/%3E%3Ccircle cx='27' cy='34' r='0.7' fill-opacity='0.14'/%3E%3Ccircle cx='55' cy='44' r='1' fill-opacity='0.2'/%3E%3Ccircle cx='14' cy='55' r='0.6' fill-opacity='0.15'/%3E%3C/g%3E%3C/svg%3E");
+    --t-side-ink: #d6dfe6;
+    --t-side-soft: #8596a3;
+    --t-side-title: #e9d8a4;
+    --t-side-line: rgba(255, 255, 255, 0.08);
+    --t-side-hover-bg: rgba(255, 255, 255, 0.05);
+    --t-side-active-bg: rgba(116, 199, 210, 0.14);
+    --t-side-active-ink: #8fd6df;
+    --t-side-active-border: #4fb0bd;
+    --t-side-user-bg: rgba(255, 255, 255, 0.03);
+    --t-hero-bg: #0a1117;
+    --t-display-font: "Tajawal", "Cairo", sans-serif;
+  }
+
+  /* ---------- 5) أزرق سماوي هادئ ---------- */
+  html[data-app-theme="sky"] {
+    --primary-teal: #2f7fb5;
+    --primary-teal-dark: #21628e;
+    --primary-teal-light: #e6f1f9;
+    --primary-teal-subtle: #f2f8fc;
+    --accent-gold: #6fb1dc;
+    --accent-gold-dark: #3d8cc0;
+    --accent-gold-light: #eef6fc;
+    --accent-gold-border: #c9e1f2;
+    --wood-brown: #4a6378;
+    --wood-brown-dark: #34495a;
+    --wood-brown-light: #eef3f7;
+    --primary-brown: #2f7fb5;
+    --primary-dark: #21628e;
+    --primary-light: #e6f1f9;
+    --primary-emerald: #2f7fb5;
+    --primary-emerald-dark: #21628e;
+    --primary-emerald-light: #e6f1f9;
+    --primary-navy: #2f7fb5;
+    --primary-navy-dark: #21628e;
+    --primary-blue: #2f7fb5;
+    --bg-main: #eef5fa;
+    --bg-card: #ffffff;
+    --bg-card-subtle: #f8fbfd;
+    --bg-soft-panel: #f4f9fc;
+    --border-color: #dbe7f0;
+    --border-color-hover: #bfd4e4;
+    --text-dark: #16283a;
+    --text-secondary: #344b5f;
+    --text-muted: #6a8093;
+    --radius-sm: 10px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+    --font-family: "Tajawal", "Cairo", sans-serif;
+    --shadow-subtle: 0 1px 3px rgba(47, 127, 181, 0.06);
+    --shadow-card: 0 10px 24px -18px rgba(47, 127, 181, 0.35);
+    --shadow-card-hover: 0 16px 30px -16px rgba(47, 127, 181, 0.4);
+
+    --t-surface: #ffffff;
+    --t-surface-2: #f4f9fc;
+    --t-input-bg: #fbfdff;
+    --t-row-alt: #f5f9fc;
+    --t-side-bg: #f4f9fd;
+    --t-side-pattern: linear-gradient(180deg, #e2eff9 0%, #f6fafd 55%);
+    --t-side-ink: #2c465c;
+    --t-side-soft: #7b93a8;
+    --t-side-title: #1f5f8e;
+    --t-side-line: #dbe7f0;
+    --t-side-hover-bg: #e6f1f9;
+    --t-side-active-bg: #d6e8f6;
+    --t-side-active-ink: #1f6aa0;
+    --t-side-active-border: #2f7fb5;
+    --t-side-user-bg: #ecf4fa;
+    --t-hero-bg: #2f7fb5;
+    --t-display-font: "Tajawal", "Cairo", sans-serif;
+  }
+
+  /* ---------- 6) أخضر زيتوني طبيعي ---------- */
+  html[data-app-theme="olive"] {
+    --primary-teal: #5b6b2e;
+    --primary-teal-dark: #434f1f;
+    --primary-teal-light: #eef1e1;
+    --primary-teal-subtle: #f5f6ec;
+    --accent-gold: #a8893d;
+    --accent-gold-dark: #7f6626;
+    --accent-gold-light: #f7f1df;
+    --accent-gold-border: #dccc9c;
+    --wood-brown: #6b5a3a;
+    --wood-brown-dark: #4d3f27;
+    --wood-brown-light: #f3eee2;
+    --primary-brown: #5b6b2e;
+    --primary-dark: #434f1f;
+    --primary-light: #eef1e1;
+    --primary-emerald: #5b6b2e;
+    --primary-emerald-dark: #434f1f;
+    --primary-emerald-light: #eef1e1;
+    --primary-navy: #5b6b2e;
+    --primary-navy-dark: #434f1f;
+    --primary-blue: #5b6b2e;
+    --bg-main: #f1f0e5;
+    --bg-card: #fffef9;
+    --bg-card-subtle: #faf9f1;
+    --bg-soft-panel: #f6f5ea;
+    --border-color: #e0ddc9;
+    --border-color-hover: #c8c3a3;
+    --text-dark: #262a1c;
+    --text-secondary: #3e4330;
+    --text-muted: #727660;
+    --font-family: "Tajawal", "Cairo", sans-serif;
+    --shadow-subtle: 0 1px 3px rgba(67, 79, 31, 0.06);
+    --shadow-card: 0 10px 24px -20px rgba(67, 79, 31, 0.45);
+    --shadow-card-hover: 0 16px 30px -18px rgba(67, 79, 31, 0.45);
+
+    --t-surface: #fffef9;
+    --t-surface-2: #f7f6ec;
+    --t-input-bg: #fffffb;
+    --t-row-alt: #f8f7ee;
+    --t-side-bg: #3b4524;
+    --t-side-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' viewBox='0 0 60 60'%3E%3Cg fill='none' stroke='%23D6DDA6' stroke-opacity='0.17' stroke-width='1'%3E%3Cpath d='M10 50 Q30 30 50 10'/%3E%3Cellipse cx='22' cy='34' rx='6' ry='2.4' transform='rotate(-45 22 34)'/%3E%3Cellipse cx='34' cy='22' rx='6' ry='2.4' transform='rotate(-45 34 22)'/%3E%3Cellipse cx='27' cy='25' rx='5' ry='2' transform='rotate(45 27 25)'/%3E%3C/g%3E%3C/svg%3E");
+    --t-side-ink: #ecefdc;
+    --t-side-soft: #b5bd98;
+    --t-side-title: #f1e3b0;
+    --t-side-line: rgba(214, 221, 166, 0.22);
+    --t-side-hover-bg: rgba(255, 255, 255, 0.06);
+    --t-side-active-bg: rgba(168, 137, 61, 0.22);
+    --t-side-active-ink: #ecd590;
+    --t-side-active-border: #a8893d;
+    --t-side-user-bg: rgba(0, 0, 0, 0.15);
+    --t-hero-bg: #3b4524;
+    --t-display-font: "Tajawal", "Cairo", sans-serif;
+  }
+
+  /* ---------- 7) عنابي فاخر ---------- */
+  html[data-app-theme="burgundy"] {
+    --primary-teal: #7b1e34;
+    --primary-teal-dark: #5a1426;
+    --primary-teal-light: #f6e6ea;
+    --primary-teal-subtle: #fbf3f5;
+    --accent-gold: #c09a4a;
+    --accent-gold-dark: #94742d;
+    --accent-gold-light: #faf3e2;
+    --accent-gold-border: #e6d3a4;
+    --wood-brown: #6e3b2e;
+    --wood-brown-dark: #4f2a20;
+    --wood-brown-light: #f7ede9;
+    --primary-brown: #7b1e34;
+    --primary-dark: #5a1426;
+    --primary-light: #f6e6ea;
+    --primary-emerald: #7b1e34;
+    --primary-emerald-dark: #5a1426;
+    --primary-emerald-light: #f6e6ea;
+    --primary-navy: #7b1e34;
+    --primary-navy-dark: #5a1426;
+    --primary-blue: #7b1e34;
+    --bg-main: #f4eeeb;
+    --bg-card: #ffffff;
+    --bg-card-subtle: #fdfafa;
+    --bg-soft-panel: #faf5f3;
+    --border-color: #eadcd8;
+    --border-color-hover: #d6bfb9;
+    --text-dark: #2b1a1e;
+    --text-secondary: #4a3237;
+    --text-muted: #7d666b;
+    --font-family: "Tajawal", "Cairo", sans-serif;
+    --shadow-subtle: 0 1px 3px rgba(90, 20, 38, 0.06);
+    --shadow-card: 0 10px 24px -20px rgba(90, 20, 38, 0.45);
+    --shadow-card-hover: 0 16px 30px -18px rgba(90, 20, 38, 0.45);
+
+    --t-surface: #ffffff;
+    --t-surface-2: #fbf6f4;
+    --t-input-bg: #fffdfc;
+    --t-row-alt: #fbf5f4;
+    --t-side-bg: #4a1020;
+    --t-side-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23C09A4A' stroke-opacity='0.22' stroke-width='1'%3E%3Cpath d='M32 8 L38 26 L56 32 L38 38 L32 56 L26 38 L8 32 L26 26 Z'/%3E%3Ccircle cx='32' cy='32' r='6'/%3E%3Cpath d='M0 0 L8 8 M64 0 L56 8 M0 64 L8 56 M64 64 L56 56'/%3E%3C/g%3E%3C/svg%3E");
+    --t-side-ink: #f3e3e6;
+    --t-side-soft: #c9a3ab;
+    --t-side-title: #f1d79a;
+    --t-side-line: rgba(192, 154, 74, 0.3);
+    --t-side-hover-bg: rgba(255, 255, 255, 0.06);
+    --t-side-active-bg: rgba(192, 154, 74, 0.18);
+    --t-side-active-ink: #f0cf7f;
+    --t-side-active-border: #c09a4a;
+    --t-side-user-bg: rgba(0, 0, 0, 0.18);
+    --t-hero-bg: #4a1020;
+    --t-display-font: "Amiri", "Tajawal", serif;
+  }
+
   /* ---------- قواعد مشتركة لأي هوية مختارة ---------- */
   html[data-app-theme] body {
     font-family: var(--font-family);
@@ -2118,7 +2354,10 @@ body.screen-only-mode #view-screen #mosque-screen-grid {
 
   /* الأزرار الأساسية داخل القائمة الجانبية الداكنة */
   html[data-app-theme="islamic"] .sidebar .btn-primary,
-  html[data-app-theme="heritage"] .sidebar .btn-primary {
+  html[data-app-theme="heritage"] .sidebar .btn-primary,
+  html[data-app-theme="olive"] .sidebar .btn-primary,
+  html[data-app-theme="burgundy"] .sidebar .btn-primary,
+  html[data-app-theme="night"] .sidebar .btn-primary {
     background: var(--accent-gold);
     color: #2a1f12;
     border-bottom-color: transparent;
@@ -2240,6 +2479,134 @@ body.screen-only-mode #view-screen #mosque-screen-grid {
 
   html[data-app-theme="heritage"] .brand-sub-big {
     color: #e9c877;
+  }
+
+  /* ---------- لمسات أزرق سماوي هادئ ---------- */
+  html[data-app-theme="sky"] .login-right-panel {
+    background: linear-gradient(160deg, #3b8fc7 0%, #2a6f9f 100%);
+  }
+
+  html[data-app-theme="sky"] .btn-primary {
+    background: var(--primary-teal);
+    border-bottom-color: #21628e;
+    box-shadow: 0 4px 12px rgba(47, 127, 181, 0.22);
+  }
+
+  html[data-app-theme="sky"] .brand-sub-big {
+    color: #dcedf9;
+  }
+
+  /* ---------- لمسات أخضر زيتوني طبيعي ---------- */
+  html[data-app-theme="olive"] .top-header {
+    border-bottom: 3px solid var(--accent-gold);
+  }
+
+  html[data-app-theme="olive"] .brand-sub-big {
+    color: #ecd590;
+  }
+
+  /* ---------- لمسات عنابي فاخر ---------- */
+  html[data-app-theme="burgundy"] .top-header {
+    border-top: 1px solid var(--border-color);
+    border-bottom: 3px solid var(--accent-gold);
+  }
+
+  html[data-app-theme="burgundy"] .card-header h3,
+  html[data-app-theme="burgundy"] .modal-header h3 {
+    color: var(--primary-teal);
+  }
+
+  html[data-app-theme="burgundy"] .brand-sub-big {
+    color: #f0cf7f;
+  }
+
+  /* ---------- لمسات ليلي داكن ---------- */
+  html[data-app-theme="night"] body {
+    background-color: var(--bg-main);
+    color: var(--text-dark);
+  }
+
+  html[data-app-theme="night"] .form-control,
+  html[data-app-theme="night"] .form-control:focus,
+  html[data-app-theme="night"] select,
+  html[data-app-theme="night"] textarea,
+  html[data-app-theme="night"] input {
+    background-color: var(--t-input-bg);
+    color: var(--text-dark);
+    border-color: var(--border-color);
+  }
+
+  html[data-app-theme="night"] option {
+    background-color: #16212a;
+    color: #e8eef3;
+  }
+
+  html[data-app-theme="night"] .data-table:not(#report-results-table):not(#tests-report-table) th {
+    background-color: #1f3540;
+    color: #e8eef3;
+  }
+
+  html[data-app-theme="night"] .screen-board,
+  html[data-app-theme="night"] .screen-stat-tile,
+  html[data-app-theme="night"] .modal-card.word-doc-style {
+    background: var(--t-surface);
+    color: var(--text-dark);
+  }
+
+  /* معاينة التقرير تبقى ورقة بيضاء كما ستُطبع */
+  html[data-app-theme="night"] .word-page-container {
+    background-color: #ffffff;
+    color: #1a1a1a;
+  }
+
+  /* صناديق ملوّنة فاتحة مكتوب لونها في الصفحة: نص داكن حتى يبقى مقروءاً */
+  html[data-app-theme="night"] [style*="background:#f"],
+  html[data-app-theme="night"] [style*="background: #f"],
+  html[data-app-theme="night"] [style*="background:#e"],
+  html[data-app-theme="night"] [style*="background: #e"],
+  html[data-app-theme="night"] [style*="background-color:#f"],
+  html[data-app-theme="night"] [style*="background-color: #f"] {
+    color: #1f2933;
+  }
+
+  /* الخلفيات البيضاء المكتوبة في الصفحة: تصبح داكنة */
+  html[data-app-theme="night"] [style*="background:#fff;"]:not(i),
+  html[data-app-theme="night"] [style*="background: #fff;"]:not(i),
+  html[data-app-theme="night"] [style$="background:#fff"]:not(i),
+  html[data-app-theme="night"] [style$="background: #fff"]:not(i),
+  html[data-app-theme="night"] [style*="background:#ffffff"]:not(i),
+  html[data-app-theme="night"] [style*="background: #ffffff"]:not(i),
+  html[data-app-theme="night"] [style*="background-color: #ffffff"]:not(i),
+  html[data-app-theme="night"] [style*="background-color:#ffffff"]:not(i),
+  html[data-app-theme="night"] [style*="background:white"]:not(i),
+  html[data-app-theme="night"] [style*="background: white"]:not(i),
+  html[data-app-theme="night"] [style*="background: #fdfdfd"]:not(i),
+  html[data-app-theme="night"] [style*="background: #f9f9f9"]:not(i),
+  html[data-app-theme="night"] [style*="background: #fafcfb"]:not(i) {
+    background: var(--t-surface-2) !important;
+    color: var(--text-dark);
+  }
+
+  /* نصوص رمادية داكنة مكتوب لونها في الصفحة: تُفتَّح على الخلفية الداكنة */
+  html[data-app-theme="night"] [style*="color: #333"],
+  html[data-app-theme="night"] [style*="color:#333"],
+  html[data-app-theme="night"] [style*="color: #222"],
+  html[data-app-theme="night"] [style*="color:#222"],
+  html[data-app-theme="night"] [style*="color: #444"],
+  html[data-app-theme="night"] [style*="color:#444"],
+  html[data-app-theme="night"] [style*="color: #555"],
+  html[data-app-theme="night"] [style*="color:#555"],
+  html[data-app-theme="night"] [style*="color: #666"],
+  html[data-app-theme="night"] [style*="color:#666"] {
+    color: var(--text-secondary) !important;
+  }
+
+  html[data-app-theme="night"] .user-avatar {
+    box-shadow: none;
+  }
+
+  html[data-app-theme="night"] .brand-sub-big {
+    color: #e9d8a4;
   }
 }
 
