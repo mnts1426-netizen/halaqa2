@@ -42,7 +42,7 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css?v=2026-11-21-01" />
+    <link rel="stylesheet" href="style.css?v=2026-12-06-01" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
@@ -1611,6 +1611,12 @@
                 <thead>
                   <tr>
                     <th style="width: 70px; text-align: center">المركز</th>
+                    <th
+                      style="width: 80px; text-align: center"
+                      title="يظهر في الشريط الأول لحلقته على الشاشة (هذا الأسبوع فقط)"
+                    >
+                      🥇 مركز أول
+                    </th>
                     <th style="width: 70px; text-align: center">🏆 الكأس</th>
                     <th>اسم الطالب المتميز</th>
                     <th>الحلقة</th>
@@ -2240,6 +2246,15 @@
                   >
                     📤 Excel
                   </button>
+                  <!-- مسير النساء: للمدير والمعلم المالي فقط (يُظهره renderPayrollTable) -->
+                  <button
+                    id="btn-open-women-payroll"
+                    class="btn btn-primary btn-sm"
+                    style="display: none"
+                    onclick="openWomenPayroll()"
+                  >
+                    👩 مسير النساء
+                  </button>
                 </div>
               </div>
               <div class="table-responsive">
@@ -2256,6 +2271,7 @@
                       <th>أيام الغياب</th>
                       <th>أيام الاستئذان</th>
                       <th>الزيادة</th>
+                      <th>الخصم</th>
                       <th>الإجمالي المستحق</th>
                     </tr>
                   </thead>
@@ -2416,7 +2432,12 @@
               <small class="text-muted" id="manual-sync-status"></small>
             </div>
           </div>
-          <div class="card nav-admin-only mb-3" id="admin-publish-update-card">
+          <!-- يظهر فقط حين تكون النسخة الحالية لم تُنشر لكل الأجهزة بعد، ويختفي بعد الضغط عليه
+               حتى تُرفع نسخة جديدة (updatePublishCardVisibility في firebase.js) -->
+          <div
+            class="card nav-admin-only mb-3 style-hidden"
+            id="admin-publish-update-card"
+          >
             <div class="card-header">
               <h3>📢 تحديث كل الأجهزة</h3>
               <p class="theme-card-hint">
@@ -2721,6 +2742,98 @@
     </div>
 
     <!-- MODALS: النوافذ المنبثقة -->
+
+    <!-- مسير النساء: يُقرأ من قاعدة بيانات برنامج النساء مباشرة، ويعدّل فيه المدير والمعلم المالي
+         المكافأة الأساسية والزيادة فقط. لا يُحفظ منه شيء على هذا الجهاز -->
+    <div id="modal-women-payroll" class="modal-overlay">
+      <div class="modal-card modal-lg" style="max-width: 1000px">
+        <div class="modal-header flex-between">
+          <h3 style="margin: 0">👩 مسير النساء</h3>
+          <button
+            class="modal-close"
+            onclick="closeModal('modal-women-payroll')"
+            title="إغلاق"
+          >
+            &times;
+          </button>
+        </div>
+        <div class="modal-body">
+          <div
+            class="flex-between mb-3"
+            style="flex-wrap: wrap; gap: 0.6rem"
+          >
+            <div class="flex-align-gap">
+              <label style="font-weight: 700; margin-inline-end: 0.4rem"
+                >الشهر:</label
+              >
+              <input
+                type="month"
+                class="form-control"
+                id="women-payroll-month"
+                style="width: auto"
+                onchange="loadWomenPayroll()"
+              />
+              <button
+                class="btn btn-outline-brown btn-sm"
+                onclick="loadWomenPayroll(true)"
+              >
+                🔄 تحديث
+              </button>
+            </div>
+            <div class="flex-align-gap">
+              <button
+                class="btn btn-outline-brown btn-sm"
+                onclick="printTableElement('women-payroll-table', 'مسير النساء')"
+              >
+                🖨️ طباعة
+              </button>
+              <button
+                class="btn btn-outline-brown btn-sm"
+                onclick="
+                  directDownloadPDF(
+                    'women-payroll-table',
+                    'مسير_النساء',
+                    'مسير النساء',
+                  )
+                "
+              >
+                📄 PDF
+              </button>
+              <button
+                class="btn btn-outline-brown btn-sm"
+                onclick="exportWomenPayrollExcel()"
+              >
+                📤 Excel
+              </button>
+            </div>
+          </div>
+          <p
+            id="women-payroll-status"
+            class="text-muted"
+            style="font-size: 0.9rem; margin: 0 0 0.6rem"
+          >
+            التعديل هنا يُحفظ مباشرة في برنامج النساء (والمديرة هناك تطّلع عليه فقط).
+          </p>
+          <div class="table-responsive">
+            <table class="data-table" id="women-payroll-table">
+              <thead>
+                <tr>
+                  <th>المعلمة</th>
+                  <th>المكافأة الأساسية (شهرياً)</th>
+                  <th>اليومية</th>
+                  <th>أيام الحضور</th>
+                  <th>أيام الغياب</th>
+                  <th>أيام الاستئذان</th>
+                  <th>الزيادة</th>
+                  <th>الإجمالي المستحق</th>
+                </tr>
+              </thead>
+              <tbody id="women-payroll-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- نافذة متابعة الطلاب لليوم (موسعة كصفحة مستقلة وشاشة كاملة مع زر خروج وإغلاق بارز) -->
     <div
@@ -4487,12 +4600,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js?v=2026-11-21-01"></script>
-    <script src="firebase.js?v=2026-11-21-01"></script>
-    <script src="tasmeea.js?v=2026-11-21-01"></script>
-    <script src="admin.js?v=2026-11-21-01"></script>
-    <script src="reports.js?v=2026-11-21-01"></script>
-    <script src="app.js?v=2026-11-21-01"></script>
-    <script src="pwa-notifications.js?v=2026-11-21-01"></script>
+    <script src="config.js?v=2026-12-06-01"></script>
+    <script src="firebase.js?v=2026-12-06-01"></script>
+    <script src="tasmeea.js?v=2026-12-06-01"></script>
+    <script src="admin.js?v=2026-12-06-01"></script>
+    <script src="reports.js?v=2026-12-06-01"></script>
+    <script src="app.js?v=2026-12-06-01"></script>
+    <script src="pwa-notifications.js?v=2026-12-06-01"></script>
   </body>
 </html>

@@ -508,7 +508,7 @@ function watchAppTheme() {
 }
 
 // رقم إصدار هذه النسخة: يجب أن يطابق ما في ملف version.json المرفوع معها
-const APP_BUILD_VERSION = "2026-11-21-01";
+const APP_BUILD_VERSION = "2026-12-06-01";
 window.APP_BUILD_VERSION = APP_BUILD_VERSION;
 
 // مقارنة رقمين بصيغة السنة-الشهر-اليوم-الرقم: موجب إن كان الأول أحدث
@@ -651,6 +651,19 @@ document.addEventListener("visibilitychange", () => {
 // (يستطيع أي أحد كتابته)، بل تعدّه تنبيهاً فقط فتفحص ملف version.json في الموقع نفسه، ولا تتحدّث
 // إلا إن كان الموقع يقدّم نسخة أحدث فعلاً (وبنفس الشروط الآمنة أعلاه)
 let metaVersionCheckTimer = null;
+
+// بطاقة المدير "تحديث كل الأجهزة": تظهر فقط حين لم تُنشر النسخة الحالية لكل الأجهزة بعد، وتختفي
+// بعد الضغط عليها (أو إن كانت منشورة أصلاً) حتى تُرفع نسخة جديدة. null = لم يُعرف بعد (مخفية)
+let publishedAppVersion = null;
+function updatePublishCardVisibility() {
+  const card = document.getElementById("admin-publish-update-card");
+  if (!card) return;
+  const alreadyPublished =
+    publishedAppVersion === null ||
+    compareAppVersions(publishedAppVersion, APP_BUILD_VERSION) >= 0;
+  card.classList.toggle("style-hidden", alreadyPublished);
+}
+
 function watchForAppUpdates() {
   if (!dbFirestore) return;
   try {
@@ -659,6 +672,10 @@ function watchForAppUpdates() {
       .doc("appVersion")
       .onSnapshot(
         (doc) => {
+          publishedAppVersion = doc.exists
+            ? String((doc.data() || {}).latest || "")
+            : "";
+          updatePublishCardVisibility();
           if (!doc.exists) return;
           const latest = (doc.data() || {}).latest;
           if (latest && compareAppVersions(latest, APP_BUILD_VERSION) > 0) {
@@ -717,6 +734,11 @@ window.publishAppUpdateToAllDevices = async function () {
         { merge: true },
       );
     if (status) status.textContent = "✅ تم: ستتحدّث الأجهزة المفتوحة خلال ثوانٍ";
+    publishedAppVersion = APP_BUILD_VERSION;
+    updatePublishCardVisibility();
+    alert(
+      "✅ تم: ستتحدّث الأجهزة المفتوحة خلال ثوانٍ.\n\nسيختفي هذا الزر الآن، ويظهر من جديد عند رفع نسخة جديدة.",
+    );
   } catch (e) {
     console.warn("تعذّر نشر التحديث:", e);
     if (status) status.textContent = "⚠️ تعذّر الآن، حاول لاحقاً";
@@ -1001,6 +1023,12 @@ function applySpecialCloudCollection(col, cloudItems) {
         ? [cloudItems[0].trophyStudentId]
         : [];
     window.appStore.trophyStudentId = null;
+    // اختيارات "المركز الأول" لكل أسبوع (تبقى محفوظة لتقرير التميز)
+    const firstPlace = cloudItems[0]?.firstPlaceByWeek;
+    window.appStore.firstPlaceByWeek =
+      firstPlace && typeof firstPlace === "object" && !Array.isArray(firstPlace)
+        ? firstPlace
+        : {};
   }
 }
 
@@ -1737,11 +1765,82 @@ function setStudentDataStatus(status) {
   }
 }
 
+// مفتاح جلسة خاص ببرنامج الرجال. برنامج الرجال وبرنامج النساء على نفس النطاق فيتشاركان
+// تخزين الجهاز، وكانا يحفظان الجلسة بنفس الاسم، فمن دخل أحدهما يدخل الآخر بنفس الصلاحية
+const SESSION_USER_KEY = "HALAQA2_SESSION_USER";
+const SESSION_TIME_KEY = "HALAQA2_SESSION_TIME";
+const LEGACY_SESSION_USER_KEY = "HALAQAT_SESSION_USER";
+const LEGACY_SESSION_TIME_KEY = "HALAQAT_SESSION_TIME";
+// مفاتيح لا يكتبها إلا برنامج النساء: وجود أحدها يعني أن برنامج النساء فُتح على هذا الجهاز
+const OTHER_APP_DB_KEY = "HALAQAT_MUHTADIA_WOMEN_DB_V1";
+const OTHER_APP_MARKER_KEYS = [
+  OTHER_APP_DB_KEY,
+  "HALAQAT_MIGRATION_COMPLETED_V1",
+  "HALAQA3_SESSION_USER",
+];
+
+// مدى انطباق الجلسة على بيانات برنامج: 0 لا تنطبق، 1 نفس الرقم، +1 نفس الاسم، +1 نفس الرقم السري
+function scoreSessionAgainstStore(user, store) {
+  if (!user || !store) return 0;
+  const ids = [user.id, user.userId, user.teacherId]
+    .filter(Boolean)
+    .map(String);
+  if (!ids.length) return 0;
+  let best = 0;
+  ["users", "teachers", "students"].forEach((col) => {
+    (Array.isArray(store[col]) ? store[col] : []).forEach((r) => {
+      if (!r || !r.id || !ids.includes(String(r.id))) return;
+      let s = 1;
+      if (user.name && r.name && String(user.name).trim() === String(r.name).trim())
+        s++;
+      if (user.pass && r.pass && String(user.pass) === String(r.pass)) s++;
+      if (s > best) best = s;
+    });
+  });
+  return best;
+}
+
+// نقل الجلسة القديمة (الاسم المشترك) إلى اسم برنامج الرجال مرة واحدة، بشرط أن تكون فعلاً
+// جلسة هذا البرنامج، فلا يخرج أحد من حسابه ولا يدخل حساب من برنامج النساء إلى هنا
+function migrateLegacySession() {
+  try {
+    if (localStorage.getItem(SESSION_USER_KEY)) return;
+    const raw = localStorage.getItem(LEGACY_SESSION_USER_KEY);
+    if (!raw) return;
+    const user = JSON.parse(raw);
+    if (!user || typeof user !== "object") return;
+    const otherAppUsedHere = OTHER_APP_MARKER_KEYS.some(
+      (k) => localStorage.getItem(k) !== null,
+    );
+    let adopt = !otherAppUsedHere; // البرنامج الآخر لم يُفتح هنا: الجلسة لنا حتماً
+    if (!adopt) {
+      let ownStore = null;
+      let otherStore = null;
+      try {
+        ownStore = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      } catch (e) {}
+      try {
+        otherStore = JSON.parse(localStorage.getItem(OTHER_APP_DB_KEY) || "null");
+      } catch (e) {}
+      const mine = scoreSessionAgainstStore(user, ownStore || window.appStore);
+      const theirs = scoreSessionAgainstStore(user, otherStore);
+      adopt = mine > 0 && mine > theirs;
+    }
+    if (!adopt) return; // جلسة برنامج النساء: تبقى له، ولا تُستعمل هنا
+    localStorage.setItem(SESSION_USER_KEY, raw);
+    const t = localStorage.getItem(LEGACY_SESSION_TIME_KEY);
+    if (t) localStorage.setItem(SESSION_TIME_KEY, t);
+    localStorage.removeItem(LEGACY_SESSION_USER_KEY);
+    localStorage.removeItem(LEGACY_SESSION_TIME_KEY);
+  } catch (e) {}
+}
+
 // الجلسة المحفوظة (لا تنتهي بمرور الوقت؛ تنتهي فقط بتسجيل الخروج)
 function readSavedSessionUser() {
+  migrateLegacySession();
   try {
     const user = JSON.parse(
-      localStorage.getItem("HALAQAT_SESSION_USER") || "null",
+      localStorage.getItem(SESSION_USER_KEY) || "null",
     );
     if (!user) return null;
     return user;

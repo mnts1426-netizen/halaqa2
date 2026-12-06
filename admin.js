@@ -4536,18 +4536,56 @@ document.addEventListener("fullscreenchange", () => {
     : "🖥️ ملء الشاشة";
 });
 
+// "المركز الأول" على الشاشة: يختاره المدير لكل حلقة (أكثر من طالب مسموح). يُحفظ لكل أسبوع
+// تحت أحد ذلك الأسبوع، فيبدأ كل أسبوع جديد بلا اختيار (السلوك المعتاد: أول طالب في الحلقة)،
+// وتبقى اختيارات الأسابيع السابقة محفوظة في البيانات لتقرير التميز لاحقاً
+function getScreenTamayuzWeekKey() {
+  const days = getSundayToWednesdayDatesForWeek("screen_cycle");
+  return days && days[0] ? days[0] : "";
+}
+
+function firstPlaceCircleKey(circleId) {
+  return String(circleId || "_none");
+}
+
+function getFirstPlaceIdsForCircle(circleId, weekKey) {
+  const byWeek = window.appStore?.firstPlaceByWeek;
+  const week =
+    byWeek && typeof byWeek === "object" ? byWeek[weekKey] : null;
+  const ids =
+    week && Array.isArray(week[firstPlaceCircleKey(circleId)])
+      ? week[firstPlaceCircleKey(circleId)]
+      : [];
+  return ids.map(String);
+}
+
 window.renderScreenView = function () {
   const grid = document.getElementById("mosque-screen-grid");
   const tbody = document.getElementById("screen-manage-table-body");
   const qualifyingStudents = getQualifyingTamayuzStudents("screen_cycle");
+  const screenWeekKey = getScreenTamayuzWeekKey();
 
+  // أصحاب الشريط الأول في كل حلقة: من اختارهم المدير "مركز أول" هذا الأسبوع، وإن لم يختر
+  // أحداً في الحلقة فأول طالب فيها كالمعتاد. الكأس متاح لأي منهم
   const circleLeaderIds = new Set();
+  const firstPlaceIds = new Set();
   {
-    const seenCircles = new Set();
+    const byCircle = {};
     qualifyingStudents.forEach((stu) => {
-      if (!seenCircles.has(stu.circleId)) {
-        seenCircles.add(stu.circleId);
-        circleLeaderIds.add(stu.id);
+      const k = firstPlaceCircleKey(stu.circleId);
+      (byCircle[k] = byCircle[k] || []).push(stu);
+    });
+    Object.keys(byCircle).forEach((k) => {
+      const list = byCircle[k];
+      const picked = new Set(getFirstPlaceIdsForCircle(k, screenWeekKey));
+      const pickedHere = list.filter((s) => picked.has(String(s.id)));
+      if (pickedHere.length) {
+        pickedHere.forEach((s) => {
+          firstPlaceIds.add(s.id);
+          circleLeaderIds.add(s.id);
+        });
+      } else {
+        circleLeaderIds.add(list[0].id);
       }
     });
   }
@@ -4672,9 +4710,11 @@ window.renderScreenView = function () {
             const isTeal = gIdx % 2 === 0;
             const barClass = isTeal ? "teal" : "brown";
             const pillClass = isTeal ? "gray" : "tan";
-            const topStudent = group.students[0];
+            const picked = group.students.filter((s) => firstPlaceIds.has(s.id));
+            const topStudents = picked.length ? picked : [group.students[0]];
+            const topIds = new Set(topStudents.map((s) => s.id));
             const restHtml = group.students
-              .slice(1)
+              .filter((stu) => !topIds.has(stu.id))
               .map(
                 (stu) => `
                   <div class="screen-pill ${pillClass}">${escapeHtml(shortenNameForScreen(stu.name))}</div>
@@ -4682,11 +4722,16 @@ window.renderScreenView = function () {
               )
               .join("");
 
-            const isTrophyWinner = trophyStudentIds.has(topStudent.id);
+            const barsHtml = topStudents
+              .map((topStudent) => {
+                const isTrophyWinner = trophyStudentIds.has(topStudent.id);
+                return `<div class="screen-rank-bar ${barClass}${isTrophyWinner ? " trophy" : ""}">${isTrophyWinner ? "🏆 " : ""}${escapeHtml(shortenNameForScreen(topStudent.name))}</div>`;
+              })
+              .join("");
             return `
               <div class="screen-circle-col">
                 <div class="screen-circle-title">${escapeHtml(group.circleName)} ${companionHonorific(group.circleName)}</div>
-                <div class="screen-rank-bar ${barClass}${isTrophyWinner ? " trophy" : ""}">${isTrophyWinner ? "🏆 " : ""}${escapeHtml(shortenNameForScreen(topStudent.name))}</div>
+                ${barsHtml}
                 ${restHtml}
               </div>
             `;
@@ -4931,7 +4976,7 @@ window.renderScreenView = function () {
   if (tbody) {
     if (qualifyingStudents.length === 0) {
       tbody.innerHTML =
-        '<tr><td colspan="6" class="text-center text-muted p-3">لا يوجد طلاب متميزون حالياً للترتيب</td></tr>';
+        '<tr><td colspan="7" class="text-center text-muted p-3">لا يوجد طلاب متميزون حالياً للترتيب</td></tr>';
     } else {
       let tbodyHtml = "";
       qualifyingStudents.forEach((stu, idx) => {
@@ -4941,15 +4986,19 @@ window.renderScreenView = function () {
         const circleName = circle ? circle.name : "جامع الهدى";
         const isTrophyWinner = trophyStudentIds.has(stu.id);
         const isTrophyEligible = circleLeaderIds.has(stu.id);
+        const isFirstPlace = firstPlaceIds.has(stu.id);
 
         tbodyHtml += `
           <tr>
             <td style="text-align: center; font-weight: 800;">${idx + 1} ${isTrophyWinner ? "🏆" : ""}</td>
             <td style="text-align: center;">
+              <input type="checkbox" title="مركز أول في حلقته على الشاشة (هذا الأسبوع)" ${isFirstPlace ? "checked" : ""} onchange="toggleFirstPlaceStudent('${stu.id}')" style="width: 18px; height: 18px; cursor: pointer;">
+            </td>
+            <td style="text-align: center;">
               ${
                 isTrophyEligible
                   ? `<input type="checkbox" title="منح الكأس لهذا الطالب" ${isTrophyWinner ? "checked" : ""} onchange="setTrophyStudent('${stu.id}')" style="width: 18px; height: 18px; cursor: pointer;">`
-                  : `<span class="text-muted" style="font-size:0.8rem;" title="الكأس متاح فقط لأول طالب في كل حلقة">—</span>`
+                  : `<span class="text-muted" style="font-size:0.8rem;" title="الكأس متاح فقط لصاحب المركز الأول في كل حلقة">—</span>`
               }
             </td>
             <td style="font-weight: 700;">${escapeHtml(stu.name)}</td>
@@ -5025,6 +5074,36 @@ window.setTrophyStudent = function (studentId) {
     saveToCloud("screenOrder", "current_order", {
       order: [...(window.appStore.screenOrder || [])],
       trophyStudentIds: newTrophyIds,
+    });
+  }
+  if (typeof saveLocalStore === "function") saveLocalStore();
+  renderScreenView();
+};
+
+// تحديد/إلغاء "المركز الأول" لطالب في حلقته لأسبوع الشاشة الحالي. يُرسل أسبوع الشاشة الحالي
+// فقط (كل حلقاته)، فلا تُمس اختيارات الأسابيع السابقة المحفوظة
+window.toggleFirstPlaceStudent = function (studentId) {
+  if (!window.currentUser || window.currentUser.role !== window.ROLES.ADMIN)
+    return;
+  const stu = (window.appStore?.students || []).find(
+    (s) => String(s.id) === String(studentId),
+  );
+  const weekKey = getScreenTamayuzWeekKey();
+  if (!stu || !weekKey) return;
+  const circleKey = firstPlaceCircleKey(stu.circleId);
+  const byWeek = window.appStore.firstPlaceByWeek;
+  if (!byWeek || typeof byWeek !== "object" || Array.isArray(byWeek))
+    window.appStore.firstPlaceByWeek = {};
+  const week = { ...(window.appStore.firstPlaceByWeek[weekKey] || {}) };
+  const ids = new Set((week[circleKey] || []).map(String));
+  if (ids.has(String(studentId))) ids.delete(String(studentId));
+  else ids.add(String(studentId));
+  week[circleKey] = Array.from(ids);
+  window.appStore.firstPlaceByWeek[weekKey] = week;
+
+  if (typeof saveToCloud === "function") {
+    saveToCloud("screenOrder", "current_order", {
+      firstPlaceByWeek: { [weekKey]: week },
     });
   }
   if (typeof saveLocalStore === "function") saveLocalStore();
@@ -6093,8 +6172,11 @@ function computePayrollRow(teacherId, month, rec) {
 
   const baseSalary = parseFloat(rec.baseSalary) || 0;
   const bonus = parseFloat(rec.bonus) || 0;
+  // الخصم (بالريال، يدخله المدير أو المعلم المالي) يُطرح من الإجمالي، ولو صار الإجمالي سالباً
+  // يظهر سالباً كما هو
+  const deduction = Math.max(0, parseFloat(rec.deduction) || 0);
   const dailyRate = workdays > 0 ? baseSalary / workdays : 0;
-  const total = Math.max(0, dailyRate * (present + extra) + bonus);
+  const total = dailyRate * (present + extra) + bonus - deduction;
   return {
     fiveDays,
     workdays,
@@ -6104,6 +6186,7 @@ function computePayrollRow(teacherId, month, rec) {
     absent,
     baseSalary,
     bonus,
+    deduction,
     dailyRate,
     total,
   };
@@ -6122,9 +6205,10 @@ window.renderPayrollTable = function () {
 
   const isAdmin = isFinanceAdminUser();
   const isFinTeacher = isFinanceTeacherUser();
-  const currentUserTeacherId = window.currentUser
-    ? window.currentUser.teacherId || window.currentUser.id
-    : null;
+
+  const womenPayrollBtn = document.getElementById("btn-open-women-payroll");
+  if (womenPayrollBtn)
+    womenPayrollBtn.style.display = isAdmin || isFinTeacher ? "" : "none";
 
   const directorName =
     window.appStore?.settings?.directorName || "صالح ال ناشع";
@@ -6150,8 +6234,8 @@ window.renderPayrollTable = function () {
       const row = computePayrollRow(t.id, month, rec);
 
       const canEditBase = isAdmin;
-      const canEditBonus =
-        isAdmin || (isFinTeacher && t.id !== currentUserTeacherId);
+      // المعلم المالي يعدّل الزيادة والخصم لكل الصفوف بما فيها صفه (بقرار الإدارة)
+      const canEditBonus = isAdmin || isFinTeacher;
       const daysLabel = row.fiveDays ? "5 أيام" : "4 أيام";
 
       return `
@@ -6180,7 +6264,12 @@ window.renderPayrollTable = function () {
             ? `<input type="number" step="0.01" class="form-control" style="width:100px; display:inline-block;" value="${row.bonus}" onchange="savePayrollField('${t.id}', '${month}', 'bonus', this.value)">`
             : fmt(row.bonus)
         }</td>
-        <td style="font-weight:900; color:var(--primary-brown);">${fmt(row.total)}</td>
+        <td style="color:#c62828; font-weight:700;">${
+          canEditBonus
+            ? `<input type="number" step="0.01" min="0" class="form-control" style="width:100px; display:inline-block;" value="${row.deduction}" onchange="savePayrollField('${t.id}', '${month}', 'deduction', this.value)">`
+            : fmt(row.deduction)
+        }</td>
+        <td style="font-weight:900; color:${row.total < 0 ? "#c62828" : "var(--primary-brown)"};">${fmt(row.total)}</td>
       </tr>
     `;
     })
@@ -6190,9 +6279,7 @@ window.renderPayrollTable = function () {
 window.savePayrollField = function (teacherId, month, field, value) {
   const isAdmin = isFinanceAdminUser();
   const isFinTeacher = isFinanceTeacherUser();
-  const currentUserTeacherId = window.currentUser
-    ? window.currentUser.teacherId || window.currentUser.id
-    : null;
+  if (!["fiveDays", "baseSalary", "bonus", "deduction"].includes(field)) return;
 
   if (field === "fiveDays" && !isAdmin) {
     alert("⚠️ تحديد أيام الدوام متاح للمدير فقط.");
@@ -6205,8 +6292,8 @@ window.savePayrollField = function (teacherId, month, field, value) {
     return;
   }
   if (
-    field === "bonus" &&
-    !(isAdmin || (isFinTeacher && teacherId !== currentUserTeacherId))
+    (field === "bonus" || field === "deduction") &&
+    !(isAdmin || isFinTeacher)
   ) {
     alert("⚠️ غير مصرح لك بهذا التعديل.");
     renderPayrollTable();
@@ -6221,7 +6308,11 @@ window.savePayrollField = function (teacherId, month, field, value) {
     window.appStore.payroll.push(rec);
   }
   rec[field] =
-    field === "fiveDays" ? value === true || value === "true" : parseFloat(value) || 0;
+    field === "fiveDays"
+      ? value === true || value === "true"
+      : field === "deduction"
+        ? Math.max(0, parseFloat(value) || 0)
+        : parseFloat(value) || 0;
   rec.updatedBy = window.currentUser?.name || "";
   rec.updatedAt = Date.now();
 
@@ -6237,17 +6328,294 @@ window.savePayrollField = function (teacherId, month, field, value) {
   renderPayrollTable();
 };
 
+// الخانات القابلة للتعديل (المكافأة الأساسية، الزيادة، الخصم) لا يقرأ Excel ما بداخلها، فتُستبدل
+// في نسخة مؤقتة من الجدول بقيمها نصاً حتى تظهر في الملف كبقية الأعمدة
+function tableCopyWithInputValues(table) {
+  const copy = table.cloneNode(true);
+  const liveInputs = table.querySelectorAll("input");
+  copy.querySelectorAll("input").forEach((inp, i) => {
+    const live = liveInputs[i];
+    if (inp.type === "checkbox") inp.remove();
+    else inp.replaceWith(document.createTextNode(live ? live.value : inp.value));
+  });
+  return copy;
+}
+
 window.exportPayrollExcel = function () {
   const table = document.getElementById("payroll-table");
   if (!table || typeof XLSX === "undefined") {
     alert("⚠️ لا توجد بيانات لتصديرها.");
     return;
   }
-  const wb = XLSX.utils.table_to_book(table, { sheet: "مسير الرواتب" });
+  const wb = XLSX.utils.table_to_book(tableCopyWithInputValues(table), {
+    sheet: "مسير الرواتب",
+  });
   XLSX.writeFile(
     wb,
     `مسير_الرواتب_${hijriFileStamp()}.xlsx`,
   );
+};
+
+// ==========================================================================
+// مسير النساء (للمدير والمعلم المالي في برنامج الرجال، وهما وحدهما يعدّلانه): يُقرأ مباشرة من قاعدة
+// بيانات برنامج النساء ويُحسب بنفس طريقة برنامج النساء حرفياً. التعديل الوحيد الممكن: المكافأة
+// الأساسية والزيادة لمعلمة في شهر (مستند payroll_<المعلمة>_<الشهر> فقط، دمجاً لا استبدالاً). لا
+// يُحفظ منه شيء على هذا الجهاز (لا نسخة محلية ولا ذاكرة Firebase دائمة). القراءات: المعلمات +
+// تحضيرهن في الشهر + مسير الشهر فقط، مرة واحدة لكل شهر ما دامت الصفحة مفتوحة (زر "تحديث" يعيدها)
+// ==========================================================================
+const WOMEN_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAUh5QOXtpscHiOlTjhEKL4kbAS6lhwM_U",
+  authDomain: "halaqa3-bbd54.firebaseapp.com",
+  projectId: "halaqa3-bbd54",
+  storageBucket: "halaqa3-bbd54.firebasestorage.app",
+  messagingSenderId: "708368223146",
+  appId: "1:708368223146:web:2b8087ef09a16b381239d3",
+};
+const WOMEN_PAYROLL_APP_NAME = "women_payroll";
+let womenPayrollDb = null;
+let womenPayrollCache = {};
+let womenPayrollLoadSeq = 0;
+
+function canSeeWomenPayroll() {
+  return isFinanceAdminUser() || isFinanceTeacherUser();
+}
+
+function getWomenPayrollDb() {
+  if (womenPayrollDb) return womenPayrollDb;
+  if (typeof firebase === "undefined" || !firebase.initializeApp) return null;
+  let app = null;
+  try {
+    app = firebase.app(WOMEN_PAYROLL_APP_NAME);
+  } catch (e) {
+    app = null;
+  }
+  if (!app)
+    app = firebase.initializeApp(WOMEN_FIREBASE_CONFIG, WOMEN_PAYROLL_APP_NAME);
+  womenPayrollDb = app.firestore();
+  return womenPayrollDb;
+}
+
+// أيام الدوام الرسمية للنساء (الأحد-الأربعاء) في الشهر، مطابق لبرنامج النساء
+function countWomenWorkdaysInMonth(month) {
+  const [y, m] = month.split("-").map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  let count = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const day = new Date(y, m - 1, d).getDay();
+    if (day >= 0 && day <= 3) count++;
+  }
+  return count || 1;
+}
+
+window.openWomenPayroll = function () {
+  if (!canSeeWomenPayroll()) {
+    alert("⚠️ مسير النساء متاح للمدير والمعلم المالي فقط.");
+    return;
+  }
+  const monthInput = document.getElementById("women-payroll-month");
+  if (monthInput && !monthInput.value) {
+    const now = new Date();
+    monthInput.value =
+      document.getElementById("payroll-month-select")?.value ||
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  }
+  openModal("modal-women-payroll");
+  loadWomenPayroll(false);
+};
+
+window.loadWomenPayroll = async function (forceRefresh = false) {
+  if (!canSeeWomenPayroll()) return;
+  const tbody = document.getElementById("women-payroll-tbody");
+  const statusEl = document.getElementById("women-payroll-status");
+  const monthInput = document.getElementById("women-payroll-month");
+  if (!tbody || !monthInput) return;
+  const month = monthInput.value;
+  if (!/^\d{4}-\d{2}$/.test(month)) return;
+  const seq = ++womenPayrollLoadSeq;
+  const setStatus = (t) => {
+    if (statusEl) statusEl.textContent = t;
+  };
+
+  let data = forceRefresh ? null : womenPayrollCache[month];
+  if (!data) {
+    tbody.innerHTML =
+      '<tr><td colspan="8" class="text-center text-muted p-3">⏳ جاري تحميل مسير النساء...</td></tr>';
+    setStatus("");
+    try {
+      const db = getWomenPayrollDb();
+      if (!db) throw new Error("no-firebase");
+      const [y, m] = month.split("-").map(Number);
+      const nextMonth =
+        m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+      // من الخادم مباشرة: لا تُعتمد أي نسخة مخزنة ناقصة
+      const fromServer = { source: "server" };
+      const [teachersSnap, attSnap, payrollSnap] = await Promise.all([
+        db.collection("teachers").get(fromServer),
+        db
+          .collection("teacherAttendance")
+          .where("date", ">=", month)
+          .where("date", "<", nextMonth)
+          .get(fromServer),
+        db.collection("payroll").where("month", "==", month).get(fromServer),
+      ]);
+      const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
+      data = {
+        teachers: docs(teachersSnap),
+        attendance: docs(attSnap),
+        payroll: docs(payrollSnap),
+        loadedAt: Date.now(),
+      };
+      womenPayrollCache[month] = data;
+    } catch (e) {
+      console.warn("تعذر تحميل مسير النساء:", e);
+      if (seq !== womenPayrollLoadSeq) return;
+      tbody.innerHTML =
+        '<tr><td colspan="8" class="text-center p-3" style="color:#c62828; font-weight:700;">⚠️ تعذر تحميل مسير النساء. تأكد من الاتصال بالإنترنت ثم اضغط "تحديث".</td></tr>';
+      return;
+    }
+  }
+  if (seq !== womenPayrollLoadSeq) return;
+  renderWomenPayrollRows(month, data);
+};
+
+function renderWomenPayrollRows(month, data) {
+  const tbody = document.getElementById("women-payroll-tbody");
+  const statusEl = document.getElementById("women-payroll-status");
+  if (!tbody || !data) return;
+  const canEdit = canSeeWomenPayroll();
+  const workdaysInMonth = countWomenWorkdaysInMonth(month);
+  const fmt = (n) =>
+    (Math.round((n + Number.EPSILON) * 100) / 100).toLocaleString("ar-SA");
+  const payrollById = new Map(data.payroll.map((p) => [p.id, p]));
+  const teachers = data.teachers.filter((t) => t.status !== "suspended");
+
+  tbody.innerHTML = teachers.length
+    ? teachers
+        .map((t) => {
+          const rec = payrollById.get(`payroll_${t.id}_${month}`) || {};
+          const attRecords = data.attendance.filter(
+            (a) => a.teacherId === t.id && a.date && a.date.startsWith(month),
+          );
+          const presentDays = attRecords.filter(
+            (a) => a.status === "present" || a.status === "late",
+          ).length;
+          const excusedDays = attRecords.filter(
+            (a) => a.status === "excused",
+          ).length;
+          const absentDays = Math.max(
+            0,
+            workdaysInMonth - presentDays - excusedDays,
+          );
+          const baseSalary = parseFloat(rec.baseSalary) || 0;
+          const bonus = parseFloat(rec.bonus) || 0;
+          const dailyRate =
+            workdaysInMonth > 0 ? baseSalary / workdaysInMonth : 0;
+          const total = Math.max(0, baseSalary - dailyRate * absentDays + bonus);
+          return `
+      <tr>
+        <td style="font-weight:700; text-align:right;">${escapeHtml(t.name || "")}</td>
+        <td>${
+          canEdit
+            ? `<input type="number" step="0.01" min="0" class="form-control" style="width:110px; display:inline-block;" value="${baseSalary}" data-tid="${escapeHtml(String(t.id))}" data-field="baseSalary" onchange="saveWomenPayrollField(this)">`
+            : fmt(baseSalary)
+        }</td>
+        <td>${fmt(dailyRate)}</td>
+        <td style="color:#2e7d32; font-weight:700;">${presentDays}</td>
+        <td style="color:#c62828; font-weight:700;">${absentDays}</td>
+        <td style="color:#1565c0; font-weight:700;">${excusedDays}</td>
+        <td>${
+          canEdit
+            ? `<input type="number" step="0.01" class="form-control" style="width:100px; display:inline-block;" value="${bonus}" data-tid="${escapeHtml(String(t.id))}" data-field="bonus" onchange="saveWomenPayrollField(this)">`
+            : fmt(bonus)
+        }</td>
+        <td style="font-weight:900; color:var(--primary-brown);">${fmt(total)}</td>
+      </tr>`;
+        })
+        .join("")
+    : '<tr><td colspan="8" class="text-center text-muted p-3">لا توجد معلمات في برنامج النساء.</td></tr>';
+
+  const at = new Date(data.loadedAt);
+  if (statusEl)
+    statusEl.textContent = `التعديل هنا يُحفظ مباشرة في برنامج النساء (والمديرة هناك تطّلع عليه فقط). آخر تحميل: ${at.toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+// حفظ المكافأة الأساسية أو الزيادة لمعلمة في قاعدة بيانات برنامج النساء مباشرة (للمدير والمعلم
+// المالي في برنامج الرجال فقط). يُرسل الحقل المعدَّل وحده دمجاً، فلا يمس بقية حقول المستند
+window.saveWomenPayrollField = async function (el) {
+  if (!el || !canSeeWomenPayroll()) return;
+  const teacherId = el.dataset ? el.dataset.tid : "";
+  const field = el.dataset ? el.dataset.field : "";
+  const month = document.getElementById("women-payroll-month")?.value || "";
+  if (
+    !teacherId ||
+    !["baseSalary", "bonus"].includes(field) ||
+    !/^\d{4}-\d{2}$/.test(month)
+  )
+    return;
+  const data = womenPayrollCache[month];
+  const rerender = () => renderWomenPayrollRows(month, data);
+  if (!navigator.onLine) {
+    alert("⚠️ لا يوجد اتصال بالإنترنت، لم يُحفظ التعديل.");
+    rerender();
+    return;
+  }
+  const num = parseFloat(el.value);
+  const value = field === "baseSalary" ? Math.max(0, num || 0) : num || 0;
+  const id = `payroll_${teacherId}_${month}`;
+  const patch = {
+    id,
+    teacherId,
+    month,
+    [field]: value,
+    updatedBy: `${window.currentUser?.name || ""} (برنامج الرجال)`,
+    updatedAt: Date.now(),
+  };
+  el.disabled = true;
+  try {
+    const db = getWomenPayrollDb();
+    if (!db) throw new Error("no-firebase");
+    const saved = await Promise.race([
+      db
+        .collection("payroll")
+        .doc(id)
+        .set(patch, { merge: true })
+        .then(() => true),
+      new Promise((r) => setTimeout(() => r(false), 15000)),
+    ]);
+    if (!saved) throw new Error("timeout");
+    if (data) {
+      const i = data.payroll.findIndex((p) => p.id === id);
+      if (i >= 0) data.payroll[i] = { ...data.payroll[i], ...patch };
+      else data.payroll.push(patch);
+    }
+  } catch (e) {
+    console.warn("تعذر حفظ مسير النساء:", e);
+    alert(
+      "⚠️ تعذّر حفظ التعديل في مسير النساء. تأكد من الاتصال ثم اضغط \"تحديث\" وأعد المحاولة.",
+    );
+  }
+  rerender();
+};
+
+window.exportWomenPayrollExcel = function () {
+  const table = document.getElementById("women-payroll-table");
+  if (!table || typeof XLSX === "undefined") {
+    alert("⚠️ لا توجد بيانات لتصديرها.");
+    return;
+  }
+  const wb = XLSX.utils.table_to_book(tableCopyWithInputValues(table), {
+    sheet: "مسير النساء",
+  });
+  XLSX.writeFile(wb, `مسير_النساء_${hijriFileStamp()}.xlsx`);
+};
+
+// عند الخروج: لا يبقى شيء من مسير النساء في الذاكرة ولا في الصفحة لمن يدخل بعده
+window.clearWomenPayrollView = function () {
+  womenPayrollCache = {};
+  womenPayrollLoadSeq++;
+  const tbody = document.getElementById("women-payroll-tbody");
+  if (tbody) tbody.innerHTML = "";
+  if (typeof closeModal === "function") closeModal("modal-women-payroll");
 };
 
 
@@ -6609,6 +6977,7 @@ function buildBackupReadableSheets(data) {
         ["المعلم", (d) => teacherName(d.teacherId)],
         ["الراتب الأساسي", txt("baseSalary")],
         ["المكافأة", txt("bonus")],
+        ["الخصم", txt("deduction")],
       ],
       (a, b) => String(b.month || "").localeCompare(String(a.month || "")),
     ],

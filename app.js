@@ -824,7 +824,7 @@ window.handleSaveMyProfile = function (e) {
 
   if (typeof saveLocalStore === "function") saveLocalStore();
   try {
-    localStorage.setItem("HALAQAT_SESSION_USER", JSON.stringify(user));
+    localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
   } catch (err) {}
 
   if (typeof updateSidebarUserAvatar === "function")
@@ -926,9 +926,9 @@ window.doLogin = function (user, isAutoSession = false) {
   }
 
   try {
-    localStorage.setItem("HALAQAT_SESSION_USER", JSON.stringify(user));
+    localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
     if (!isAutoSession) {
-      localStorage.setItem("HALAQAT_SESSION_TIME", Date.now().toString());
+      localStorage.setItem(SESSION_TIME_KEY, Date.now().toString());
     }
     if (typeof saveLocalStore === "function") saveLocalStore();
   } catch (e) {
@@ -1380,15 +1380,16 @@ function syncHeaderDateTime() {
 // فحص الجلسة وتوثيق آخر دخول
 function checkSavedSession() {
   // الجلسة المحفوظة لا تنتهي بمرور الوقت (لا خروج تلقائي)، وتنتهي فقط بتسجيل الخروج
-  const savedUserStr = localStorage.getItem("HALAQAT_SESSION_USER");
+  if (typeof migrateLegacySession === "function") migrateLegacySession();
+  const savedUserStr = localStorage.getItem(SESSION_USER_KEY);
 
   if (savedUserStr) {
     try {
       const user = JSON.parse(savedUserStr);
       // حساب أُوقف بعد دخول صاحبه: لا تُستعاد جلسته
       if (window.isAccountBlocked(user)) {
-        localStorage.removeItem("HALAQAT_SESSION_USER");
-        localStorage.removeItem("HALAQAT_SESSION_TIME");
+        localStorage.removeItem(SESSION_USER_KEY);
+        localStorage.removeItem(SESSION_TIME_KEY);
         showMainLoginView();
         return;
       }
@@ -2945,7 +2946,7 @@ window.handleUserProfileSave = function (e) {
 
   if (typeof saveLocalStore === "function") saveLocalStore();
 
-  localStorage.setItem("HALAQAT_SESSION_USER", JSON.stringify(user));
+  localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
 
   const nameEl = document.getElementById("current-user-name");
   const welcomeEl = document.getElementById("welcome-message");
@@ -3007,8 +3008,10 @@ window.handleLogout = function () {
     },
   );
   if (window.autoLogoutTimer) clearTimeout(window.autoLogoutTimer);
-  localStorage.removeItem("HALAQAT_SESSION_USER");
-  localStorage.removeItem("HALAQAT_SESSION_TIME");
+  if (typeof window.clearWomenPayrollView === "function")
+    window.clearWomenPayrollView();
+  localStorage.removeItem(SESSION_USER_KEY);
+  localStorage.removeItem(SESSION_TIME_KEY);
   showMainLoginView();
 };
 
