@@ -267,6 +267,177 @@ const STORAGE_KEY =
     ? LOCAL_STORAGE_KEY
     : window.LOCAL_STORAGE_KEY || "HALAQAT_DATA_STORAGE_V1";
 
+// ==========================================================================
+// نسخة الجهاز في IndexedDB بدل localStorage (مساحة localStorage صغيرة، خصوصاً في الآيفون،
+// والنسخة تكبر كل يوم دوام حتى تمتلئ).
+// - النسخة ومؤشرات "التغييرات فقط" تُحفظان معاً في سجل واحد، فلا يسبق المؤشر البيانات أبداً.
+// - أول فتح بعد التحديث: تُقرأ النسخة القديمة من localStorage (مع مؤشراتها) ثم تُحفظ هنا.
+//   النسخة القديمة لا تُحذف ولا تُعدَّل بعد ذلك، فتبقى احتياطاً متسقاً مع مؤشراتها.
+// - إن تعذّر IndexedDB (جهاز قديم، تصفح خاص، خطأ) يعمل البرنامج بـ localStorage كما كان تماماً.
+// - البرنامج لا يبدأ (كل أحداث DOMContentLoaded) حتى تُقرأ النسخة، فيبقى كل شيء بعدها كما كان.
+// ==========================================================================
+const LOCAL_IDB_NAME = "HALAQA2_LOCAL_DB";
+const LOCAL_IDB_STORE = "kv";
+const LOCAL_IDB_RECORD = "main";
+const LOCAL_IDB_BOOT_TIMEOUT_MS = 2500;
+let localIdb = null; // قاعدة IndexedDB المفتوحة حين تكون صالحة
+let useLocalIdb = false; // true: النسخة ومؤشراتها في IndexedDB. false: localStorage كما كان
+let localIdbBootRecord = null; // السجل المقروء عند الفتح
+let syncStateMem = null; // مؤشرات المزامنة (في وضع IndexedDB تُحفظ مع النسخة)
+let localStoreLoaded = false; // لا حفظ للنسخة قبل قراءتها (حتى لا تُكتب نسخة فارغة فوقها)
+
+function openLocalIdb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined" || !indexedDB) {
+      reject(new Error("no-indexeddb"));
+      return;
+    }
+    const req = indexedDB.open(LOCAL_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(LOCAL_IDB_STORE))
+        req.result.createObjectStore(LOCAL_IDB_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("idb-open-failed"));
+    req.onblocked = () => reject(new Error("idb-blocked"));
+  });
+}
+
+function localIdbGet(db, key) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(LOCAL_IDB_STORE, "readonly");
+    const req = tx.objectStore(LOCAL_IDB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+    req.onerror = () => reject(req.error || new Error("idb-get-failed"));
+    tx.onabort = () => reject(tx.error || new Error("idb-get-aborted"));
+  });
+}
+
+function localIdbPut(db, key, value) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(LOCAL_IDB_STORE, "readwrite");
+    tx.objectStore(LOCAL_IDB_STORE).put(value, key);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error || new Error("idb-put-failed"));
+    tx.onabort = () => reject(tx.error || new Error("idb-put-aborted"));
+  });
+}
+
+// قراءة النسخة عند الفتح (مرة واحدة). إن لم تكتمل خلال المهلة يعمل الجهاز بـ localStorage
+// طوال هذه الجلسة (ولا يتحول لـ IndexedDB في منتصفها)
+const localStoreBoot = new Promise((resolve) => {
+  let settled = false;
+  const finish = (db, record) => {
+    if (settled) return;
+    settled = true;
+    if (db) {
+      localIdb = db;
+      useLocalIdb = true;
+      localIdbBootRecord =
+        record && typeof record.data === "string" ? record : null;
+    }
+    resolve();
+  };
+  const timer = setTimeout(() => finish(null, null), LOCAL_IDB_BOOT_TIMEOUT_MS);
+  openLocalIdb()
+    .then((db) =>
+      localIdbGet(db, LOCAL_IDB_RECORD).then((record) => {
+        clearTimeout(timer);
+        finish(db, record);
+      }),
+    )
+    .catch((e) => {
+      console.warn("⚠️ IndexedDB غير متاح، تُحفظ النسخة في localStorage كما كانت:", e);
+      clearTimeout(timer);
+      finish(null, null);
+    });
+});
+window.localStoreBoot = localStoreBoot;
+
+// كل معالجات DOMContentLoaded (في هذا الملف وما بعده) تنتظر قراءة النسخة ثم تعمل بنفس ترتيبها
+(function gateDomContentLoadedUntilLocalStore() {
+  const originalAdd = document.addEventListener.bind(document);
+  document.addEventListener = function (type, listener, options) {
+    if (type === "DOMContentLoaded" && typeof listener === "function") {
+      return originalAdd(
+        type,
+        function (ev) {
+          localStoreBoot.then(() => listener.call(document, ev));
+        },
+        options,
+      );
+    }
+    return originalAdd(type, listener, options);
+  };
+})();
+
+// حفظ النسخة ومؤشراتها معاً في IndexedDB (بالترتيب، آخر حالة فقط)
+let localIdbPersistTimer = null;
+let localIdbPersistRunning = false;
+let localIdbPersistAgain = false;
+
+function scheduleLocalIdbPersist(delayMs = 60) {
+  if (localIdbPersistTimer) return;
+  localIdbPersistTimer = setTimeout(runLocalIdbPersist, delayMs);
+}
+
+async function runLocalIdbPersist() {
+  if (localIdbPersistTimer) {
+    clearTimeout(localIdbPersistTimer);
+    localIdbPersistTimer = null;
+  }
+  if (!useLocalIdb || !localIdb) return;
+  if (localIdbPersistRunning) {
+    localIdbPersistAgain = true;
+    return;
+  }
+  localIdbPersistRunning = true;
+  try {
+    const record = {
+      v: 1,
+      data: JSON.stringify(window.appStore),
+      sync: syncStateMem ? JSON.parse(JSON.stringify(syncStateMem)) : null,
+      savedAt: Date.now(),
+    };
+    await localIdbPut(localIdb, LOCAL_IDB_RECORD, record);
+  } catch (e) {
+    console.error("فشل حفظ النسخة في IndexedDB، يُرجع للحفظ في localStorage:", e);
+    switchLocalStoreToLocalStorage();
+  } finally {
+    localIdbPersistRunning = false;
+    if (localIdbPersistAgain && useLocalIdb) {
+      localIdbPersistAgain = false;
+      scheduleLocalIdbPersist(0);
+    }
+  }
+}
+
+// تعذّر الحفظ في IndexedDB: باقي الجلسة على localStorage كما كان البرنامج سابقاً. المؤشرات
+// تُكتب فقط إن حُفظت النسخة، وإلا تُمسح (فتكون المزامنة القادمة كاملة)
+function switchLocalStoreToLocalStorage() {
+  if (!useLocalIdb) return;
+  useLocalIdb = false;
+  let savedCopy = false;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(window.appStore));
+    savedCopy = true;
+  } catch (e) {}
+  try {
+    if (savedCopy && syncStateMem)
+      localStorage.setItem(SYNC_STATE_KEY, JSON.stringify(syncStateMem));
+    else localStorage.removeItem(SYNC_STATE_KEY);
+  } catch (e) {}
+}
+
+// إغلاق البرنامج أو الانتقال لتطبيق آخر: يُحفظ آخر تغيير فوراً بدل انتظار المهلة القصيرة
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && localIdbPersistTimer)
+    runLocalIdbPersist();
+});
+window.addEventListener("pagehide", () => {
+  if (localIdbPersistTimer) runLocalIdbPersist();
+});
+
 // كائن تخزين البيانات العام المحمي
 window.appStore = window.appStore || {
   users: [],
@@ -347,7 +518,28 @@ function cleanupDuplicateLocalCopy() {
 
 function loadInitialData() {
   cleanupDuplicateLocalCopy();
-  const localData = localStorage.getItem(STORAGE_KEY);
+  let localData = null;
+  if (useLocalIdb && localIdbBootRecord) {
+    // النسخة ومؤشراتها من IndexedDB (محفوظتان معاً فهما متسقتان دائماً)
+    localData = localIdbBootRecord.data;
+    syncStateMem =
+      localIdbBootRecord.sync && localIdbBootRecord.sync.v === 1
+        ? localIdbBootRecord.sync
+        : null;
+    localIdbBootRecord = null;
+  } else {
+    // أول فتح بعد التحديث، أو IndexedDB غير متاح: النسخة القديمة من localStorage مع مؤشراتها
+    localData = localStorage.getItem(STORAGE_KEY);
+    if (useLocalIdb) {
+      try {
+        const s = JSON.parse(localStorage.getItem(SYNC_STATE_KEY) || "null");
+        syncStateMem = localData && s && s.v === 1 ? s : null;
+      } catch (e) {
+        syncStateMem = null;
+      }
+    }
+  }
+  localStoreLoaded = true;
   // لا توجد نسخة محلية (جهاز جديد أو مُسحت بياناته): المزامنة القادمة كاملة
   if (!localData) clearSyncState();
   if (localData) {
@@ -469,6 +661,7 @@ const APP_THEMES = [
   "sky",
   "olive",
   "burgundy",
+  "huda",
 ];
 const APP_THEME_STORAGE_KEY = "HALAQAT_APP_THEME";
 window.savedAppTheme = "classic";
@@ -517,7 +710,7 @@ function watchAppTheme() {
 }
 
 // رقم إصدار هذه النسخة: يجب أن يطابق ما في ملف version.json المرفوع معها
-const APP_BUILD_VERSION = "2026-12-06-02";
+const APP_BUILD_VERSION = "2026-12-19-01";
 window.APP_BUILD_VERSION = APP_BUILD_VERSION;
 
 // مقارنة رقمين بصيغة السنة-الشهر-اليوم-الرقم: موجب إن كان الأول أحدث
@@ -813,6 +1006,12 @@ function migrateAllPasswordsRoleBased() {
 
 // حفظ الحالة في التخزين المحلي فوراً وبشكل دائم
 function saveLocalStore() {
+  // قبل قراءة النسخة المحفوظة لا يُكتب شيء (وإلا كُتبت نسخة فارغة فوق بيانات الجهاز)
+  if (!localStoreLoaded) return true;
+  if (useLocalIdb) {
+    scheduleLocalIdbPersist();
+    return true;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(window.appStore));
     return true;
@@ -926,7 +1125,14 @@ const CLOUD_SYNC_COLLECTIONS = [
 // أو أقل) وتُطبَّق بنفس منطق المزامنة الكاملة تماماً حتى لا يتغيّر أي سلوك
 const SPECIAL_SYNC_COLLECTIONS = ["settings", "screenOrder"];
 
+// في وضع IndexedDB: المؤشرات في الذاكرة وتُحفظ مع النسخة في سجل واحد. تُعاد نسخة مستقلة في كل
+// قراءة (كما كانت تُقرأ من localStorage) حتى لا يغيّرها أحد دون حفظها
 function readSyncState() {
+  if (useLocalIdb) {
+    return syncStateMem && syncStateMem.v === 1
+      ? JSON.parse(JSON.stringify(syncStateMem))
+      : null;
+  }
   try {
     const s = JSON.parse(localStorage.getItem(SYNC_STATE_KEY) || "null");
     return s && s.v === 1 ? s : null;
@@ -936,6 +1142,15 @@ function readSyncState() {
 }
 
 function writeSyncState(state) {
+  if (useLocalIdb) {
+    try {
+      syncStateMem = state ? JSON.parse(JSON.stringify(state)) : null;
+    } catch (e) {
+      syncStateMem = null;
+    }
+    if (localStoreLoaded) scheduleLocalIdbPersist();
+    return !!syncStateMem;
+  }
   try {
     localStorage.setItem(SYNC_STATE_KEY, JSON.stringify(state));
     return true;
@@ -946,6 +1161,11 @@ function writeSyncState(state) {
 }
 
 function clearSyncState() {
+  if (useLocalIdb) {
+    syncStateMem = null;
+    if (localStoreLoaded) scheduleLocalIdbPersist();
+    return;
+  }
   try {
     localStorage.removeItem(SYNC_STATE_KEY);
   } catch (e) {}

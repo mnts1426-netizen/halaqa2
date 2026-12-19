@@ -2664,3 +2664,537 @@ body.screen-only-mode #view-screen #mosque-screen-grid {
 .hijri-date-picker select.hijri-year {
   flex: 0 1 5.4rem;
 }
+
+/* ==========================================================================
+   16. هوية «الهدى الجديد» (huda): تصميم عصري بألوان المجمع — تركوازي عميق وكريمي وذهبي.
+   هوية اختيارية مثل بقية الهويات: يعاينها المدير على جهازه ثم يحفظها، ويمكن الرجوع لأي هوية
+   أخرى بضغطة. كلها داخل @media screen فلا تتأثر الطباعة ولا التقارير الرسمية.
+   ========================================================================== */
+@media screen {
+  html[data-app-theme="huda"] {
+    --primary-teal: #0a5c71;
+    --primary-teal-dark: #083f50;
+    --primary-teal-light: #e3f1f4;
+    --primary-teal-subtle: #f1f8f9;
+    --accent-gold: #c9a24a;
+    --accent-gold-dark: #8a6a16;
+    --accent-gold-light: #f9f1dc;
+    --accent-gold-border: #e8d49c;
+    --wood-brown: #6b4f22;
+    --wood-brown-dark: #4a3514;
+    --wood-brown-light: #f7efdf;
+    --primary-brown: #0a5c71;
+    --primary-dark: #083f50;
+    --primary-light: #e3f1f4;
+    --primary-emerald: #0a5c71;
+    --primary-emerald-dark: #083f50;
+    --primary-emerald-light: #e3f1f4;
+    --primary-navy: #0a5c71;
+    --primary-navy-dark: #083f50;
+    --primary-blue: #0a5c71;
+    --bg-main: #f6f2e9;
+    --bg-card: #ffffff;
+    --bg-card-subtle: #fbf9f4;
+    --bg-soft-panel: #f8f5ee;
+    --border-color: #ebe4d4;
+    --border-color-hover: #d9cfb8;
+    --text-dark: #1a2531;
+    --text-secondary: #34414f;
+    --text-muted: #6c7886;
+    --radius-sm: 12px;
+    --radius-md: 18px;
+    --radius-lg: 22px;
+    --font-family: "IBM Plex Sans Arabic", "Tajawal", sans-serif;
+    --shadow-subtle: 0 1px 2px rgba(13, 37, 54, 0.05);
+    --shadow-card: 0 1px 2px rgba(13, 37, 54, 0.04), 0 8px 24px rgba(13, 37, 54, 0.07);
+    --shadow-card-hover: 0 2px 4px rgba(13, 37, 54, 0.05), 0 14px 32px rgba(13, 37, 54, 0.11);
+    --shadow-modal: 0 30px 60px -12px rgba(13, 37, 54, 0.35);
+
+    --t-surface: #ffffff;
+    --t-surface-2: #faf7f0;
+    --t-input-bg: #faf8f3;
+    --t-row-alt: #ffffff;
+    --t-side-bg: #0b2131;
+    --t-side-pattern: radial-gradient(rgba(255, 255, 255, 0.07) 1.2px, transparent 1.3px);
+    --t-side-ink: #d5e3e8;
+    --t-side-soft: #8fb0bb;
+    --t-side-title: #ffffff;
+    --t-side-line: rgba(255, 255, 255, 0.09);
+    --t-side-hover-bg: rgba(255, 255, 255, 0.06);
+    --t-side-active-bg: rgba(98, 210, 195, 0.14);
+    --t-side-active-ink: #ffffff;
+    --t-side-active-border: transparent;
+    --t-side-user-bg: rgba(0, 0, 0, 0.18);
+    --t-hero-bg: #0b2a3b;
+    --t-display-font: "IBM Plex Sans Arabic", "Tajawal", sans-serif;
+  }
+
+  html[data-app-theme="huda"] body {
+    background: var(--bg-main);
+    color: var(--text-dark);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- القائمة الجانبية ---------- */
+  html[data-app-theme="huda"] .sidebar {
+    background-color: #0b2131;
+    background-image:
+      radial-gradient(rgba(255, 255, 255, 0.06) 1.2px, transparent 1.3px),
+      linear-gradient(180deg, #0e3345 0%, #0b2131 55%, #081823 100%);
+    background-size: 18px 18px, 100% 100%;
+    border-left: none;
+    box-shadow: -6px 0 30px rgba(8, 24, 35, 0.18);
+  }
+
+  html[data-app-theme="huda"] .sidebar-header::after {
+    display: none;
+  }
+
+  html[data-app-theme="huda"] .logo-icon {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+  }
+
+  html[data-app-theme="huda"] #sidebar-org-name {
+    font-weight: 700;
+  }
+
+  html[data-app-theme="huda"] #sidebar-mosque-name {
+    color: #ecd9a4;
+  }
+
+  html[data-app-theme="huda"] .nav-link {
+    position: relative;
+    border-radius: 12px;
+    font-weight: 600;
+    border-right: none;
+  }
+
+  html[data-app-theme="huda"] .nav-link.active {
+    border-right: none;
+    font-weight: 700;
+  }
+
+  html[data-app-theme="huda"] .nav-link.active::before {
+    content: "";
+    position: absolute;
+    right: -0.8rem;
+    top: 9px;
+    bottom: 9px;
+    width: 4px;
+    border-radius: 4px;
+    background: #62d2c3;
+  }
+
+  html[data-app-theme="huda"] .nav-link.active svg,
+  html[data-app-theme="huda"] .nav-link:hover svg {
+    color: #62d2c3;
+  }
+
+  html[data-app-theme="huda"] .user-avatar {
+    background: linear-gradient(135deg, #ecd9a4, #c9a24a);
+    color: #2a1f05;
+    border-radius: 14px;
+    box-shadow: 0 6px 16px rgba(201, 162, 74, 0.35);
+  }
+
+  html[data-app-theme="huda"] .logout-btn {
+    background: rgba(200, 75, 62, 0.14);
+    color: #ffb4aa;
+    border: 1px solid rgba(255, 180, 170, 0.2);
+    border-radius: 12px;
+  }
+
+  html[data-app-theme="huda"] .sidebar .btn-primary {
+    background: linear-gradient(135deg, #d9b45c, #b88d2e);
+    color: #1d1708;
+    box-shadow: none;
+  }
+
+  /* ---------- الترويسة العلوية والبطاقات ---------- */
+  /* الترويسة العلوية: شريط متدرّج بنقش منقّط مثل صفحة الدخول، فيه الترحيب والتاريخ */
+  html[data-app-theme="huda"] .top-header {
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(120% 160% at 90% 0%, #17809a 0%, #0d4f64 50%, #0b2233 100%);
+    border: none;
+    color: #ffffff;
+    padding: 1.1rem 1.4rem;
+    box-shadow: 0 12px 28px -14px rgba(11, 34, 51, 0.55);
+  }
+
+  html[data-app-theme="huda"] .top-header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1.2px, transparent 1.3px);
+    background-size: 18px 18px;
+    pointer-events: none;
+  }
+
+  html[data-app-theme="huda"] .top-header > * {
+    position: relative;
+  }
+
+  html[data-app-theme="huda"] .header-welcome-tag {
+    background: none;
+    color: #ffffff;
+    border: none;
+    font-weight: 700;
+    font-size: 1.12rem;
+    padding: 0;
+  }
+
+  html[data-app-theme="huda"] .current-date-badge {
+    color: #ecd9a4;
+    font-weight: 600;
+  }
+
+  html[data-app-theme="huda"] .menu-toggle-btn {
+    color: #ffffff;
+  }
+
+  html[data-app-theme="huda"] .card,
+  html[data-app-theme="huda"] .hub-card,
+  html[data-app-theme="huda"] .circle-card,
+  html[data-app-theme="huda"] .stat-card {
+    border: 1px solid rgba(13, 37, 54, 0.06);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+  }
+
+  html[data-app-theme="huda"] .stat-card,
+  html[data-app-theme="huda"] .circle-card {
+    border-top: 1px solid rgba(13, 37, 54, 0.06);
+  }
+
+  html[data-app-theme="huda"] .stat-card:hover,
+  html[data-app-theme="huda"] .circle-card:hover,
+  html[data-app-theme="huda"] .hub-card:hover {
+    border-color: rgba(18, 132, 154, 0.35);
+    box-shadow: var(--shadow-card-hover);
+  }
+
+  html[data-app-theme="huda"] .hub-card.active {
+    border: 2px solid #12849a;
+    background: #f1f8f9;
+  }
+
+  html[data-app-theme="huda"] .stat-icon {
+    border-radius: 14px;
+  }
+
+  html[data-app-theme="huda"] .stat-value {
+    font-weight: 700;
+    letter-spacing: -0.8px;
+  }
+
+  html[data-app-theme="huda"] .card-header {
+    border-bottom-color: var(--border-color);
+  }
+
+  html[data-app-theme="huda"] .card-header h3 {
+    font-weight: 700;
+    color: var(--text-dark);
+  }
+
+  html[data-app-theme="huda"] .card-header h3::after {
+    width: 26px;
+    height: 4px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #c9a24a, #ecd9a4);
+  }
+
+  /* ---------- الأزرار والحقول ---------- */
+  html[data-app-theme="huda"] .btn {
+    border-radius: 12px;
+    font-weight: 700;
+  }
+
+  html[data-app-theme="huda"] .btn-primary {
+    background: linear-gradient(135deg, #12849a 0%, #0a5c71 100%);
+    border: none;
+    box-shadow: 0 8px 20px rgba(18, 132, 154, 0.3);
+  }
+
+  html[data-app-theme="huda"] .btn-primary:hover {
+    box-shadow: 0 10px 24px rgba(18, 132, 154, 0.4);
+  }
+
+  html[data-app-theme="huda"] .btn-outline-brown,
+  html[data-app-theme="huda"] .btn-outline-custom {
+    background: #ffffff;
+    color: var(--primary-teal);
+    border: 1.5px solid #cfe3e7;
+  }
+
+  html[data-app-theme="huda"] .btn-outline-brown:hover,
+  html[data-app-theme="huda"] .btn-outline-custom:hover {
+    background: #f1f8f9;
+    border-color: #12849a;
+  }
+
+  html[data-app-theme="huda"] .form-control {
+    background-color: #faf8f3;
+    border: 1.5px solid #e6dfcf;
+    border-radius: 12px;
+  }
+
+  html[data-app-theme="huda"] .form-control:focus {
+    background-color: #ffffff;
+    border-color: #12849a;
+    box-shadow: 0 0 0 4px rgba(18, 132, 154, 0.12);
+  }
+
+  html[data-app-theme="huda"] .form-group label {
+    font-weight: 600;
+  }
+
+  /* ---------- الجداول (الواجهة فقط؛ جداول التقارير الرسمية تبقى بهويتها) ---------- */
+  html[data-app-theme="huda"] .table-responsive {
+    border-radius: 14px;
+    border-color: var(--border-color);
+  }
+
+  html[data-app-theme="huda"] .data-table:not(#report-results-table):not(#tests-report-table) th {
+    background-color: #f4f0e6;
+    color: #4f5b69;
+    font-weight: 700;
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  html[data-app-theme="huda"] .data-table:not(#report-results-table):not(#tests-report-table) td {
+    border-right: none;
+    border-left: none;
+    border-bottom: 1px solid #f0ebdf;
+  }
+
+  html[data-app-theme="huda"] .data-table:not(#report-results-table):not(#tests-report-table) tbody tr:hover {
+    background-color: #f6fbfb;
+  }
+
+  /* ---------- الشارات والتبويبات ---------- */
+  html[data-app-theme="huda"] .badge {
+    font-weight: 700;
+    border: none;
+  }
+
+  html[data-app-theme="huda"] .badge-active {
+    background: #e3f4ec;
+    color: #2e8b62;
+  }
+
+  html[data-app-theme="huda"] .badge-warning {
+    background: #fdf1db;
+    color: #b97a10;
+  }
+
+  html[data-app-theme="huda"] .badge-danger,
+  html[data-app-theme="huda"] .badge-archived {
+    background: #fbe8e5;
+    color: #c84b3e;
+  }
+
+  html[data-app-theme="huda"] .sub-tabs-bar {
+    background: #efe9dc;
+    border: none;
+    border-radius: 12px;
+  }
+
+  html[data-app-theme="huda"] .tab-btn {
+    border-radius: 9px;
+    font-weight: 600;
+  }
+
+  html[data-app-theme="huda"] .tab-btn.active {
+    border-bottom: none;
+    box-shadow: 0 2px 8px rgba(13, 37, 54, 0.1);
+    font-weight: 700;
+  }
+
+  /* ---------- النوافذ المنبثقة ---------- */
+  html[data-app-theme="huda"] .modal-overlay {
+    background-color: rgba(11, 34, 51, 0.5);
+  }
+
+  html[data-app-theme="huda"] .modal-card {
+    border: none;
+    border-radius: var(--radius-lg);
+  }
+
+  html[data-app-theme="huda"] .modal-card.word-doc-style {
+    background-color: #f6f2e9;
+  }
+
+  /* ---------- صفحة الدخول ---------- */
+  html[data-app-theme="huda"] .login-left-panel {
+    background: var(--bg-main);
+  }
+
+  html[data-app-theme="huda"] .login-box {
+    background: #ffffff;
+    border-radius: var(--radius-lg);
+    padding: 2rem 1.6rem 1.6rem;
+    box-shadow: 0 1px 2px rgba(13, 37, 54, 0.05), 0 18px 40px rgba(13, 37, 54, 0.1);
+    border: 1px solid rgba(13, 37, 54, 0.05);
+  }
+
+  html[data-app-theme="huda"] .login-title {
+    color: var(--text-dark);
+    font-weight: 700;
+    font-size: 1.6rem;
+  }
+
+  html[data-app-theme="huda"] .login-title::after {
+    width: 30px;
+    height: 4px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #c9a24a, #ecd9a4);
+  }
+
+  html[data-app-theme="huda"] .login-right-panel {
+    background: radial-gradient(120% 90% at 85% 0%, #17809a 0%, #0d4f64 45%, #0b2233 100%);
+  }
+
+  html[data-app-theme="huda"] .login-right-panel::before {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    background: radial-gradient(rgba(255, 255, 255, 0.09) 1.2px, transparent 1.3px);
+    background-size: 18px 18px;
+    -webkit-mask-image: linear-gradient(to bottom, #000, transparent 90%);
+    mask-image: linear-gradient(to bottom, #000, transparent 90%);
+  }
+
+  /* الشعار الأبيض يندمج مع الخلفية المتدرجة (طبقة مستقلة كانت تُظهر خلفيته السوداء) */
+  html[data-app-theme="huda"] .brand-hero {
+    z-index: auto;
+  }
+
+  html[data-app-theme="huda"] .brand-name-big {
+    font-weight: 700;
+    letter-spacing: -0.3px;
+  }
+
+  html[data-app-theme="huda"] .brand-sub-big {
+    color: #ecd9a4;
+    font-weight: 600;
+  }
+
+  html[data-app-theme="huda"] .quran-quote {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(236, 217, 164, 0.45);
+    border-radius: 16px;
+    font-weight: 600;
+    font-family: "Amiri", serif;
+  }
+
+}
+
+/* شريط التنقل السفلي: مخفي دائماً (وفي الطباعة)، ويظهر فقط في «الهدى الجديد» على الجوال */
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* الجوال والأجهزة الصغيرة في هوية «الهدى الجديد» */
+@media screen and (max-width: 992px) {
+  html[data-app-theme="huda"] .login-wrapper {
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+  }
+
+  html[data-app-theme="huda"] #view-login .login-right-panel {
+    display: flex;
+    flex: none;
+    padding: 2.2rem 1.25rem 4.8rem;
+  }
+
+  html[data-app-theme="huda"] #view-login .logo-icon-big {
+    width: 110px;
+    height: 110px;
+    margin-bottom: 0.6rem;
+  }
+
+  html[data-app-theme="huda"] #view-login .brand-name-big {
+    font-size: 1.45rem;
+  }
+
+  html[data-app-theme="huda"] #view-login .brand-sub-big {
+    font-size: 0.98rem;
+    margin-bottom: 0;
+  }
+
+  html[data-app-theme="huda"] #view-login .quran-quote {
+    display: none;
+  }
+
+  html[data-app-theme="huda"] #view-login .login-left-panel {
+    flex: none;
+    align-items: flex-start;
+    padding: 0 1rem 2rem;
+    position: relative;
+    z-index: 3;
+  }
+
+  html[data-app-theme="huda"] #view-login .login-box {
+    margin-top: -3.4rem;
+  }
+
+  html[data-app-theme="huda"] .mobile-bottom-nav.has-items {
+    display: flex;
+    position: fixed;
+    right: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 90;
+    justify-content: space-around;
+    align-items: flex-start;
+    padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, 0.96);
+    border-top: 1px solid var(--border-color);
+    box-shadow: 0 -6px 20px rgba(13, 37, 54, 0.06);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+
+  html[data-app-theme="huda"] .mobile-bottom-nav button {
+    flex: 1;
+    max-width: 84px;
+    background: none;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    font-family: var(--font-family);
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 2px 0;
+  }
+
+  html[data-app-theme="huda"] .mobile-bottom-nav button svg {
+    width: 22px;
+    height: 22px;
+    padding: 3px 7px;
+    box-sizing: content-box;
+    border-radius: 10px;
+  }
+
+  html[data-app-theme="huda"] .mobile-bottom-nav button.active {
+    color: var(--primary-teal);
+  }
+
+  html[data-app-theme="huda"] .mobile-bottom-nav button.active svg {
+    background: #e2f1f4;
+  }
+
+  html[data-app-theme="huda"] body.has-bottom-nav .main-content {
+    padding-bottom: 92px;
+  }
+}

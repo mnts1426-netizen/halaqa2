@@ -5343,6 +5343,7 @@ const APP_THEME_LABELS = {
   sky: "أزرق سماوي هادئ",
   olive: "أخضر زيتوني طبيعي",
   burgundy: "عنابي فاخر",
+  huda: "الهدى الجديد",
 };
 
 window.renderThemePicker = function () {

@@ -1278,6 +1278,72 @@ window.navigateTo = function (targetViewId) {
   } catch (e) {
     console.warn(e);
   }
+  renderMobileBottomNav(targetViewId);
+};
+
+// شريط التنقل السفلي في الجوال (يظهر فقط في هوية «الهدى الجديد»): اختصار لأهم روابط القائمة
+// الجانبية الظاهرة لصاحب الحساب نفسه، والضغط عليه يعمل عمل الرابط نفسه، و«المزيد» يفتح القائمة.
+// واجهة فقط: لا يقرأ ولا يكتب أي بيانات
+const BOTTOM_NAV_ORDER = [
+  ["view-dashboard", "الرئيسية"],
+  ["view-tasmeea", null],
+  ["view-attendance", "التحضير"],
+  ["view-reports", "التقارير"],
+  ["view-tasmeea-kashf", "المرحليات"],
+  ["view-notifications", "الإشعارات"],
+];
+
+window.renderMobileBottomNav = function (activeViewId) {
+  const bar = document.getElementById("mobile-bottom-nav");
+  if (!bar) return;
+  try {
+    const items = [];
+    if (window.currentUser) {
+      for (const [target, label] of BOTTOM_NAV_ORDER) {
+        if (items.length >= 4) break;
+        const link = document.querySelector(
+          `.sidebar .nav-link[data-target="${target}"]`,
+        );
+        if (!link || link.getClientRects().length === 0) continue;
+        const svg = link.querySelector("svg");
+        const text =
+          label || (link.querySelector("span")?.textContent || "").trim();
+        items.push({ target, text, svg: svg ? svg.outerHTML : "" });
+      }
+    }
+    if (items.length < 2) {
+      bar.innerHTML = "";
+      bar.classList.remove("has-items");
+      document.body.classList.remove("has-bottom-nav");
+      return;
+    }
+    const active =
+      activeViewId || document.querySelector(".content-view.active")?.id || "";
+    bar.innerHTML =
+      items
+        .map(
+          (it) =>
+            `<button type="button" class="${it.target === active ? "active" : ""}" data-target="${it.target}">${it.svg}<span>${escapeHtml(it.text)}</span></button>`,
+        )
+        .join("") +
+      `<button type="button" data-more="1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="19" cy="12" r="1.4"></circle></svg><span>المزيد</span></button>`;
+    bar.classList.add("has-items");
+    document.body.classList.add("has-bottom-nav");
+    if (!bar.dataset.bound) {
+      bar.dataset.bound = "1";
+      bar.addEventListener("click", (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        if (btn.dataset.more) {
+          document.querySelector(".sidebar")?.classList.toggle("mobile-open");
+          return;
+        }
+        if (btn.dataset.target) navigateTo(btn.dataset.target);
+      });
+    }
+  } catch (e) {
+    console.warn("تعذّر رسم شريط التنقل السفلي:", e);
+  }
 };
 
 function detectPortalFromUrl() {

@@ -42,7 +42,7 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css?v=2026-12-06-02" />
+    <link rel="stylesheet" href="style.css?v=2026-12-19-01" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
@@ -56,6 +56,7 @@
             "sky",
             "olive",
             "burgundy",
+            "huda",
           ].indexOf(savedAppTheme) !== -1
         ) {
           document.documentElement.setAttribute("data-app-theme", savedAppTheme);
@@ -2493,6 +2494,24 @@
                   ><small>قائمة بيضاء بالتركوازي والذهبي</small></span
                 >
               </label>
+              <label class="theme-choice" for="theme-choice-huda">
+                <input
+                  type="radio"
+                  name="app-theme-choice"
+                  id="theme-choice-huda"
+                  value="huda"
+                  onchange="previewAppTheme(this.value)"
+                />
+                <span class="theme-swatches"
+                  ><i style="background: #0b2a3b"></i
+                  ><i style="background: #12849a"></i
+                  ><i style="background: #c9a24a"></i
+                ></span>
+                <span class="theme-choice-text"
+                  ><b>الهدى الجديد ✨</b
+                  ><small>تصميم عصري: تدرّج تركوازي وكريمي وذهبي</small></span
+                >
+              </label>
               <label class="theme-choice" for="theme-choice-islamic">
                 <input
                   type="radio"
@@ -2821,6 +2840,11 @@
           </div>
         </section>
       </main>
+      <nav
+        id="mobile-bottom-nav"
+        class="mobile-bottom-nav no-print"
+        aria-label="التنقل السريع"
+      ></nav>
     </div>
 
     <!-- MODALS: النوافذ المنبثقة -->
@@ -4686,12 +4710,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js?v=2026-12-06-02"></script>
-    <script src="firebase.js?v=2026-12-06-02"></script>
-    <script src="tasmeea.js?v=2026-12-06-02"></script>
-    <script src="admin.js?v=2026-12-06-02"></script>
-    <script src="reports.js?v=2026-12-06-02"></script>
-    <script src="app.js?v=2026-12-06-02"></script>
-    <script src="pwa-notifications.js?v=2026-12-06-02"></script>
+    <script src="config.js?v=2026-12-19-01"></script>
+    <script src="firebase.js?v=2026-12-19-01"></script>
+    <script src="tasmeea.js?v=2026-12-19-01"></script>
+    <script src="admin.js?v=2026-12-19-01"></script>
+    <script src="reports.js?v=2026-12-19-01"></script>
+    <script src="app.js?v=2026-12-19-01"></script>
+    <script src="pwa-notifications.js?v=2026-12-19-01"></script>
   </body>
 </html>
