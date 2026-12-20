@@ -1460,7 +1460,7 @@ window.renderCirclesCards = function () {
       <div class="circle-card" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px; padding: 1.25rem;">
         <div class="circle-header flex-between mb-2">
           <div class="circle-title">
-            <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--primary-brown); margin-bottom: 2px;">${escapeHtml(circle.name)}</h3>
+            <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--primary-brown); margin-bottom: 2px;">${escapeHtml(circle.name)}</h3>${circle.excludeTamayuz === true ? '<span class="badge" style="background:#fdecea; color:#c62828; font-size:0.75rem; font-weight:700;">مستثناة من التميز</span>' : ""}
             <p class="text-muted" style="font-size: 0.82rem; margin: 0;">جامع الهدى</p>
           </div>
           <span class="badge badge-active">${circle.status || "نشطة"}</span>
@@ -1505,6 +1505,8 @@ window.openModalAddCircle = function () {
   setVal("circle-name", "");
   setVal("search-modal-teachers", "");
   setVal("search-modal-students", "");
+  const exclEl = document.getElementById("circle-exclude-tamayuz");
+  if (exclEl) exclEl.checked = false;
 
   populateCircleTeachersList([]);
   populateCircleStudentsList([]);
@@ -1530,6 +1532,8 @@ window.openModalEditCircle = function (circleId) {
   setVal("circle-name", circle.name);
   setVal("search-modal-teachers", "");
   setVal("search-modal-students", "");
+  const exclEl = document.getElementById("circle-exclude-tamayuz");
+  if (exclEl) exclEl.checked = circle.excludeTamayuz === true;
 
   const currentTeacherIds =
     circle.teacherIds || (circle.teacherId ? [circle.teacherId] : []);
@@ -1685,6 +1689,8 @@ window.handleSaveCircle = function (e) {
     });
 
   if (!window.appStore.circles) window.appStore.circles = [];
+  const excludeTamayuz =
+    document.getElementById("circle-exclude-tamayuz")?.checked === true;
 
   if (editId) {
     const circle = window.appStore.circles.find((c) => c.id === editId);
@@ -1692,6 +1698,7 @@ window.handleSaveCircle = function (e) {
       circle.name = name;
       circle.teacherIds = selectedTeachers;
       circle.teacherId = selectedTeachers[0] || "";
+      circle.excludeTamayuz = excludeTamayuz;
       if (typeof saveToCloud === "function")
         saveToCloud("circles", circle.id, circle);
     }
@@ -1708,6 +1715,7 @@ window.handleSaveCircle = function (e) {
       teacherIds: selectedTeachers,
       teacherId: selectedTeachers[0] || "",
       status: "نشطة",
+      excludeTamayuz,
       createdAt: Date.now(),
     };
 
@@ -4386,6 +4394,11 @@ window.getTamayuzDisplayWeekLabel = function () {
 };
 
 function isStudentTamayuzForWeek(studentId, weekOption = "current") {
+  if (
+    typeof window.isStudentTamayuzExcluded === "function" &&
+    window.isStudentTamayuzExcluded(studentId)
+  )
+    return false;
   const weekDays = getSundayToWednesdayDatesForWeek(weekOption);
   if (!weekDays || weekDays.length !== 4) return false;
 
@@ -6141,11 +6154,177 @@ function payrollMonthDates(month) {
   return dates;
 }
 
+// ===== القواعد الجديدة للمسير: من شهر ديسمبر 2026 (شهر رفعها) فصاعداً =====
+// الأشهر السابقة تبقى محسوبة بالطريقة القديمة كما هي فلا تتغير مبالغها. الجديد:
+// - أيام الدوام عدد من 1 إلى 7 في الأسبوع بلا أيام محددة، ويُنقل من آخر شهر حُدِّد فيه (ومن
+//   حُدِّد له قديماً 4 أو 5 أيام يبقى كما هو).
+// - أول أيام يحضرها في كل أسبوع (الأحد إلى السبت) بقدر عدده = دوام مدفوع، وما زاد عليها (ومنه
+//   الجمعة والسبت) يوم إضافي لا يُدفع إلا بعد اعتماد المدير له يوماً بيوم (extraApproved).
+// - أيام دوام الشهر = العدد × أيام الشهر ÷ 7، فتختلف من شهر لآخر بحسب طوله.
+// - الغياب = ما مضى من أيام دوام الشهر ناقص الحضور والاستئذان.
+// - المكافأة الأساسية ثابتة: تُنقل من آخر شهر حُدِّدت فيه حتى تُعدَّل.
+const PAYROLL_V2_FROM = "2026-12";
+// اسم المديرة في مسير النساء (صفها بالمعرّف admin_main كتحضيرها في برنامج النساء)
+const WOMEN_DIRECTOR_LABEL = "نورة عسيري (المديرة)";
+function isPayrollV2Month(month) {
+  return String(month || "") >= PAYROLL_V2_FROM;
+}
+
+function payrollHasNum(v) {
+  return v !== undefined && v !== null && v !== "" && !isNaN(parseFloat(v));
+}
+
+function payrollYmd(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// مكافأة "محددة" لشهرها: أُدخلت صراحة (ولو صفراً بعد التحديث)، أو قيمة قديمة غير الصفر
+function payrollBaseIsSet(p) {
+  return (
+    !!p &&
+    (p.baseSalarySet === true ||
+      (payrollHasNum(p.baseSalary) && parseFloat(p.baseSalary) !== 0))
+  );
+}
+
+function getPayrollBaseSalary(teacherId, month, rec, payrollList) {
+  if (payrollBaseIsSet(rec))
+    return { value: parseFloat(rec.baseSalary) || 0, carried: false };
+  const recs = (payrollList || window.appStore.payroll || []).filter(
+    (p) =>
+      p &&
+      p.teacherId === teacherId &&
+      String(p.month || "") < month &&
+      payrollBaseIsSet(p),
+  );
+  if (recs.length === 0) return { value: 0, carried: false };
+  recs.sort((a, b) => String(b.month).localeCompare(String(a.month)));
+  return { value: parseFloat(recs[0].baseSalary) || 0, carried: true };
+}
+
+function getPayrollWorkDays(teacherId, month, payrollList) {
+  const recs = (payrollList || window.appStore.payroll || []).filter(
+    (p) =>
+      p &&
+      p.teacherId === teacherId &&
+      String(p.month || "") <= month &&
+      (payrollHasNum(p.workDays) || typeof p.fiveDays === "boolean"),
+  );
+  if (recs.length === 0) return 4;
+  recs.sort((a, b) => String(b.month).localeCompare(String(a.month)));
+  const r = recs[0];
+  if (payrollHasNum(r.workDays))
+    return Math.min(7, Math.max(1, Math.round(parseFloat(r.workDays))));
+  return r.fiveDays ? 5 : 4;
+}
+
+function payrollWorkDaysLabel(n) {
+  if (n === 1) return "يوم واحد";
+  if (n === 2) return "يومان";
+  return `${n} أيام`;
+}
+
+function computePayrollRowV2(teacherId, month, rec, attendanceList, payrollList) {
+  rec = rec || {};
+  const perWeek = getPayrollWorkDays(teacherId, month, payrollList);
+  const dates = payrollMonthDates(month);
+  const monthStart = dates[0];
+  const monthEnd = dates[dates.length - 1];
+  const todayStr = payrollYmd(new Date());
+  const [y, m] = month.split("-").map(Number);
+  const first = new Date(y, m - 1, 1);
+  // يبدأ العدّ من أحد الأسبوع الذي فيه أول الشهر: أيام آخر الشهر السابق في ذلك الأسبوع تدخل في
+  // عدّ الأسبوع فقط (تُدفع في شهرها)
+  const weekStart = new Date(y, m - 1, 1 - first.getDay());
+  const weekStartStr = payrollYmd(weekStart);
+
+  const statusByDate = new Map();
+  (attendanceList || window.appStore.teacherAttendance || []).forEach((a) => {
+    if (
+      a &&
+      a.teacherId === teacherId &&
+      a.date &&
+      a.date >= weekStartStr &&
+      a.date <= monthEnd
+    )
+      statusByDate.set(a.date, a.status);
+  });
+
+  const approvals =
+    rec.extraApproved && typeof rec.extraApproved === "object"
+      ? rec.extraApproved
+      : {};
+  let present = 0;
+  let excused = 0;
+  let weekCount = 0;
+  const extraApprovedDates = [];
+  const extraPendingDates = [];
+  const extraRejectedDates = [];
+  for (
+    let d = new Date(weekStart);
+    payrollYmd(d) <= monthEnd;
+    d.setDate(d.getDate() + 1)
+  ) {
+    const ds = payrollYmd(d);
+    if (d.getDay() === 0) weekCount = 0;
+    const st = statusByDate.get(ds);
+    if (st === "present" || st === "late") {
+      weekCount++;
+      if (ds < monthStart) continue;
+      if (weekCount <= perWeek) present++;
+      else if (approvals[ds] === true) extraApprovedDates.push(ds);
+      else if (approvals[ds] === false) extraRejectedDates.push(ds);
+      else extraPendingDates.push(ds);
+    } else if (st === "excused" && ds >= monthStart) {
+      excused++;
+    }
+  }
+
+  const workdays = Math.round((perWeek * dates.length) / 7);
+  const elapsed = dates.filter((ds) => ds <= todayStr).length;
+  const expectedToDate =
+    elapsed >= dates.length ? workdays : Math.round((perWeek * elapsed) / 7);
+  const absent = Math.max(0, expectedToDate - present - excused);
+
+  const base = getPayrollBaseSalary(teacherId, month, rec, payrollList);
+  const bonus = parseFloat(rec.bonus) || 0;
+  const deduction = Math.max(0, parseFloat(rec.deduction) || 0);
+  const dailyRate = workdays > 0 ? base.value / workdays : 0;
+  const extra = extraApprovedDates.length;
+  const total = dailyRate * (present + extra) + bonus - deduction;
+  return {
+    v2: true,
+    workDaysPerWeek: perWeek,
+    fiveDays: perWeek === 5,
+    workdays,
+    present,
+    extra,
+    extraApprovedDates,
+    extraPendingDates,
+    extraRejectedDates,
+    excused,
+    absent,
+    baseSalary: base.value,
+    baseCarried: base.carried,
+    bonus,
+    deduction,
+    dailyRate,
+    total,
+  };
+}
+
+function computePayrollRow(teacherId, month, rec, attendanceList, payrollList) {
+  return isPayrollV2Month(month)
+    ? computePayrollRowV2(teacherId, month, rec, attendanceList, payrollList)
+    : computePayrollRowV1(teacherId, month, rec, attendanceList, payrollList);
+}
+
+// (الطريقة القديمة، للأشهر قبل ديسمبر 2026 فقط)
 // حساب مسير شخص في شهر: أيام الدوام في الشهر كله، والحضور (المتأخر حاضر) والاستئذان والغياب
 // في أيام دوامه، والأيام الإضافية (الجمعة والسبت). الغياب يُحسب حتى اليوم فقط (الأيام القادمة
 // ليست غياباً). الغياب والاستئذان لا يُدفع لهما. attendanceList وpayrollList اختياريان (مسير النساء
 // يمرّر تحضير معلمات النساء ومسيرهن المحمّلين من برنامج النساء)، وإلا فبيانات هذا البرنامج
-function computePayrollRow(teacherId, month, rec, attendanceList, payrollList) {
+function computePayrollRowV1(teacherId, month, rec, attendanceList, payrollList) {
   const fiveDays = getPayrollFiveDays(teacherId, month, payrollList);
   const dates = payrollMonthDates(month);
   const now = new Date();
@@ -6242,7 +6421,11 @@ window.renderPayrollTable = function () {
       const canEditBase = isAdmin;
       // المعلم المالي يعدّل الزيادة والخصم لكل الصفوف بما فيها صفه (بقرار الإدارة)
       const canEditBonus = isAdmin || isFinTeacher;
-      const daysLabel = row.fiveDays ? "5 أيام" : "4 أيام";
+      const daysLabel = row.v2
+        ? payrollWorkDaysLabel(row.workDaysPerWeek)
+        : row.fiveDays
+          ? "5 أيام"
+          : "4 أيام";
 
       return `
       <tr style="${t.isDirector ? "background: #fdfbf7;" : ""}">
@@ -6250,19 +6433,28 @@ window.renderPayrollTable = function () {
           ${escapeHtml(t.name)}
         </td>
         <td style="text-align:center; white-space:nowrap;">${
-          isAdmin
-            ? `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700;"><input type="checkbox" style="width:18px; height:18px; cursor:pointer;" ${row.fiveDays ? "checked" : ""} onchange="savePayrollField('${t.id}', '${month}', 'fiveDays', this.checked)"><span>${daysLabel}</span></label>`
-            : daysLabel
+          !isAdmin
+            ? daysLabel
+            : row.v2
+              ? payrollWorkDaysSelectHtml(
+                  row.workDaysPerWeek,
+                  `onchange="savePayrollField('${t.id}', '${month}', 'workDays', this.value)"`,
+                )
+              : `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700;"><input type="checkbox" style="width:18px; height:18px; cursor:pointer;" ${row.fiveDays ? "checked" : ""} onchange="savePayrollField('${t.id}', '${month}', 'fiveDays', this.checked)"><span>${daysLabel}</span></label>`
         }</td>
         <td>${
           canEditBase
-            ? `<input type="number" step="0.01" min="0" class="form-control" style="width:110px; display:inline-block;" value="${row.baseSalary}" onchange="savePayrollField('${t.id}', '${month}', 'baseSalary', this.value)">`
+            ? `<input type="number" step="0.01" min="0" class="form-control" style="width:110px; display:inline-block;" value="${row.baseSalary}" ${row.baseCarried ? 'title="منقولة تلقائياً من الشهر السابق"' : ""} onchange="savePayrollField('${t.id}', '${month}', 'baseSalary', this.value)">`
             : fmt(row.baseSalary)
         }</td>
         <td style="font-weight:700;">${row.workdays}</td>
         <td>${fmt(row.dailyRate)}</td>
         <td style="color:#2e7d32; font-weight:700;">${row.present}</td>
-        <td style="color:#6a1b9a; font-weight:700;">${row.extra}</td>
+        <td style="color:#6a1b9a; font-weight:700; white-space:nowrap;">${payrollExtraCellHtml(
+          row,
+          isAdmin,
+          `openPayrollExtraDays('men', '${t.id}', '${month}')`,
+        )}</td>
         <td style="color:#c62828; font-weight:700;">${row.absent}</td>
         <td style="color:#1565c0; font-weight:700;">${row.excused}</td>
         <td>${
@@ -6285,9 +6477,12 @@ window.renderPayrollTable = function () {
 window.savePayrollField = function (teacherId, month, field, value) {
   const isAdmin = isFinanceAdminUser();
   const isFinTeacher = isFinanceTeacherUser();
-  if (!["fiveDays", "baseSalary", "bonus", "deduction"].includes(field)) return;
+  if (
+    !["fiveDays", "workDays", "baseSalary", "bonus", "deduction"].includes(field)
+  )
+    return;
 
-  if (field === "fiveDays" && !isAdmin) {
+  if ((field === "fiveDays" || field === "workDays") && !isAdmin) {
     alert("⚠️ تحديد أيام الدوام متاح للمدير فقط.");
     renderPayrollTable();
     return;
@@ -6309,29 +6504,210 @@ window.savePayrollField = function (teacherId, month, field, value) {
   const id = `payroll_${teacherId}_${month}`;
   let rec = (window.appStore.payroll || []).find((p) => p.id === id);
   if (!rec) {
-    rec = { id, teacherId, month, baseSalary: 0, bonus: 0 };
+    rec = { id, teacherId, month, bonus: 0 };
     if (!window.appStore.payroll) window.appStore.payroll = [];
     window.appStore.payroll.push(rec);
   }
   rec[field] =
     field === "fiveDays"
       ? value === true || value === "true"
-      : field === "deduction"
-        ? Math.max(0, parseFloat(value) || 0)
-        : parseFloat(value) || 0;
+      : field === "workDays"
+        ? Math.min(7, Math.max(1, parseInt(value, 10) || 4))
+        : field === "deduction" || field === "baseSalary"
+          ? Math.max(0, parseFloat(value) || 0)
+          : parseFloat(value) || 0;
   rec.updatedBy = window.currentUser?.name || "";
   rec.updatedAt = Date.now();
 
-  if (typeof saveToCloud === "function")
-    saveToCloud("payroll", id, {
-      id,
-      teacherId,
-      month,
-      [field]: rec[field],
-      updatedBy: rec.updatedBy,
-    });
+  const patch = {
+    id,
+    teacherId,
+    month,
+    [field]: rec[field],
+    updatedBy: rec.updatedBy,
+  };
+  // المكافأة المُدخلة صراحة (ولو صفراً) تثبت لشهرها وتُنقل لما بعده
+  if (field === "baseSalary") {
+    rec.baseSalarySet = true;
+    patch.baseSalarySet = true;
+  }
+  if (typeof saveToCloud === "function") saveToCloud("payroll", id, patch);
   if (typeof saveLocalStore === "function") saveLocalStore();
   renderPayrollTable();
+};
+
+// ===== خانات المسير المشتركة: قائمة أيام الدوام، وخانة الأيام الإضافية، ونافذة اعتمادها =====
+function payrollWorkDaysSelectHtml(selected, attrs) {
+  let opts = "";
+  for (let n = 1; n <= 7; n++)
+    opts += `<option value="${n}" ${n === selected ? "selected" : ""}>${payrollWorkDaysLabel(n)}</option>`;
+  return `<select class="form-control" style="width:auto; min-width:105px; display:inline-block; font-weight:700;" ${attrs}>${opts}</select>`;
+}
+
+function payrollExtraCellHtml(row, canApprove, openCall) {
+  if (!row.v2) return `${row.extra}`;
+  const pending = row.extraPendingDates.length;
+  const any =
+    pending + row.extraApprovedDates.length + row.extraRejectedDates.length;
+  let html = `<span>${row.extra}</span>`;
+  if (any > 0 && canApprove)
+    html += ` <button type="button" class="btn btn-sm ${pending ? "btn-primary" : "btn-outline-brown"} no-print payroll-extra-btn" style="padding:2px 8px; font-size:0.78rem; margin-inline-start:4px;" onclick="${openCall}">${pending ? `${pending} للاعتماد` : "عرض"}</button>`;
+  else if (pending > 0)
+    html += ` <small class="text-muted no-print payroll-extra-btn">(${pending} بانتظار الاعتماد)</small>`;
+  return html;
+}
+
+function ensurePayrollExtraModal() {
+  let modal = document.getElementById("modal-payroll-extra");
+  if (modal) return modal;
+  modal = document.createElement("div");
+  modal.id = "modal-payroll-extra";
+  modal.className = "modal-overlay";
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width: 560px">
+      <div class="modal-header flex-between">
+        <h3 id="payroll-extra-title" style="margin: 0">الأيام الإضافية</h3>
+        <button class="modal-close" onclick="closeModal('modal-payroll-extra')" title="إغلاق">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted" style="font-size:0.88rem; margin:0 0 0.6rem">أيام حضرها زيادة على أيام دوامه في الأسبوع. لا يُدفع اليوم الإضافي إلا بعد اعتماده.</p>
+        <div id="payroll-extra-body"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-brown" onclick="closeModal('modal-payroll-extra')">إغلاق</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  return modal;
+}
+
+// ctx: "men" مسير هذا البرنامج، "women" مسير النساء المحمّل من برنامج النساء
+function payrollExtraContext(ctx, teacherId, month) {
+  if (ctx === "women") {
+    const data = womenPayrollCache[month];
+    if (!data) return null;
+    const rec =
+      data.payroll.find((p) => p.id === `payroll_${teacherId}_${month}`) || {};
+    const t = data.teachers.find((x) => x.id === teacherId);
+    const name =
+      teacherId === "admin_main"
+        ? WOMEN_DIRECTOR_LABEL
+        : (t && t.name) || "";
+    return {
+      name,
+      row: computePayrollRow(teacherId, month, rec, data.attendance, data.payroll),
+    };
+  }
+  const rec = getPayrollRecord(teacherId, month);
+  const t = (window.appStore.teachers || []).find((x) => x.id === teacherId);
+  const directorName =
+    window.appStore?.settings?.directorName || "صالح ال ناشع";
+  const name =
+    teacherId === "admin_main" ? `${directorName} (المدير)` : (t && t.name) || "";
+  return { name, row: computePayrollRow(teacherId, month, rec) };
+}
+
+window.openPayrollExtraDays = function (ctx, teacherId, month) {
+  if (!isFinanceAdminUser()) {
+    alert("⚠️ اعتماد الأيام الإضافية متاح للمدير فقط.");
+    return;
+  }
+  const info = payrollExtraContext(ctx, teacherId, month);
+  if (!info || !info.row.v2) return;
+  ensurePayrollExtraModal();
+  const titleEl = document.getElementById("payroll-extra-title");
+  if (titleEl) titleEl.textContent = `الأيام الإضافية: ${info.name}`;
+  const row = info.row;
+  const items = [
+    ...row.extraPendingDates.map((d) => ({ d, s: "pending" })),
+    ...row.extraApprovedDates.map((d) => ({ d, s: "approved" })),
+    ...row.extraRejectedDates.map((d) => ({ d, s: "rejected" })),
+  ].sort((a, b) => a.d.localeCompare(b.d));
+  const label = (ds) => {
+    try {
+      return new Date(ds + "T00:00:00").toLocaleDateString("ar-SA", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+    } catch (e) {
+      return ds;
+    }
+  };
+  const chip = {
+    pending: '<span style="color:#b26a00; font-weight:800;">بانتظار الاعتماد</span>',
+    approved: '<span style="color:#2e7d32; font-weight:800;">معتمد (يُدفع)</span>',
+    rejected: '<span style="color:#c62828; font-weight:800;">مرفوض (لا يُدفع)</span>',
+  };
+  const call = (d, ok) =>
+    `setPayrollExtraApproval('${ctx}', '${teacherId}', '${month}', '${d}', ${ok})`;
+  const body = document.getElementById("payroll-extra-body");
+  if (body)
+    body.innerHTML = items.length
+      ? items
+          .map(
+            (it) => `
+        <div class="flex-between" style="gap:0.5rem; flex-wrap:wrap; padding:0.5rem 0; border-bottom:1px solid var(--border-color, #eee);">
+          <div><div style="font-weight:800;">${label(it.d)}</div><div style="font-size:0.85rem;">${chip[it.s]}</div></div>
+          <div class="flex-align-gap">
+            ${it.s !== "approved" ? `<button type="button" class="btn btn-sm btn-primary" onclick="${call(it.d, true)}">اعتماد</button>` : ""}
+            ${it.s !== "rejected" ? `<button type="button" class="btn btn-sm btn-outline-brown" onclick="${call(it.d, false)}">رفض</button>` : ""}
+          </div>
+        </div>`,
+          )
+          .join("")
+      : '<p class="text-muted text-center p-3">لا توجد أيام إضافية في هذا الشهر.</p>';
+  openModal("modal-payroll-extra");
+};
+
+window.setPayrollExtraApproval = async function (
+  ctx,
+  teacherId,
+  month,
+  date,
+  approve,
+) {
+  if (!isFinanceAdminUser()) {
+    alert("⚠️ اعتماد الأيام الإضافية متاح للمدير فقط.");
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !String(date).startsWith(month))
+    return;
+  const id = `payroll_${teacherId}_${month}`;
+  const updatedBy = window.currentUser?.name || "";
+  if (ctx === "women") {
+    if (typeof saveWomenPayrollPatch === "function")
+      await saveWomenPayrollPatch(teacherId, month, {
+        extraApproved: { [date]: approve === true },
+      });
+  } else {
+    let rec = (window.appStore.payroll || []).find((p) => p.id === id);
+    if (!rec) {
+      rec = { id, teacherId, month, bonus: 0 };
+      if (!window.appStore.payroll) window.appStore.payroll = [];
+      window.appStore.payroll.push(rec);
+    }
+    rec.extraApproved = {
+      ...(rec.extraApproved && typeof rec.extraApproved === "object"
+        ? rec.extraApproved
+        : {}),
+      [date]: approve === true,
+    };
+    rec.updatedBy = updatedBy;
+    rec.updatedAt = Date.now();
+    if (typeof saveToCloud === "function")
+      saveToCloud("payroll", id, {
+        id,
+        teacherId,
+        month,
+        extraApproved: { ...rec.extraApproved },
+        updatedBy,
+      });
+    if (typeof saveLocalStore === "function") saveLocalStore();
+    renderPayrollTable();
+  }
+  openPayrollExtraDays(ctx, teacherId, month);
 };
 
 // الخانات القابلة للتعديل (المكافأة الأساسية، الزيادة، الخصم) لا يقرأ Excel ما بداخلها، فتُستبدل
@@ -6344,6 +6720,16 @@ function tableCopyWithInputValues(table) {
     if (inp.type === "checkbox") inp.remove();
     else inp.replaceWith(document.createTextNode(live ? live.value : inp.value));
   });
+  // قائمة أيام الدوام تُكتب نصاً، وأزرار اعتماد الأيام الإضافية لا تدخل الملف
+  const liveSelects = table.querySelectorAll("select");
+  copy.querySelectorAll("select").forEach((sel, i) => {
+    const live = liveSelects[i] || sel;
+    const opt = live.options[live.selectedIndex];
+    sel.replaceWith(document.createTextNode(opt ? opt.text : ""));
+  });
+  copy
+    .querySelectorAll(".payroll-extra-btn, button")
+    .forEach((b) => b.remove());
   return copy;
 }
 
@@ -6445,30 +6831,25 @@ window.loadWomenPayroll = async function (forceRefresh = false) {
         m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
       // من الخادم مباشرة: لا تُعتمد أي نسخة مخزنة ناقصة
       const fromServer = { source: "server" };
-      // "يداوم 5 أيام" تُنقل من آخر شهر حُدِّدت فيه، فتُجلب كل سجلات المسير التي حُدِّدت فيها
-      // (قليلة: سجل لكل تغيير) مع مسير الشهر نفسه
-      const [teachersSnap, attSnap, payrollSnap, fiveDaysSnap] = await Promise.all([
+      // أيام الدوام والمكافأة الأساسية تُنقلان من آخر شهر حُدِّدتا فيه، فتُجلب سجلات المسير حتى
+      // هذا الشهر. والتحضير من أحد الأسبوع الذي فيه أول الشهر (لعدّ أيام الأسبوع الأول)
+      const [yy, mm] = month.split("-").map(Number);
+      const firstDay = new Date(yy, mm - 1, 1);
+      const attFrom = payrollYmd(new Date(yy, mm - 1, 1 - firstDay.getDay()));
+      const [teachersSnap, attSnap, payrollSnap] = await Promise.all([
         db.collection("teachers").get(fromServer),
         db
           .collection("teacherAttendance")
-          .where("date", ">=", month)
+          .where("date", ">=", attFrom)
           .where("date", "<", nextMonth)
           .get(fromServer),
-        db.collection("payroll").where("month", "==", month).get(fromServer),
-        db
-          .collection("payroll")
-          .where("fiveDays", "in", [true, false])
-          .get(fromServer),
+        db.collection("payroll").where("month", "<=", month).get(fromServer),
       ]);
       const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
-      const payrollById = new Map();
-      [...docs(fiveDaysSnap), ...docs(payrollSnap)].forEach((p) =>
-        payrollById.set(p.id, p),
-      );
       data = {
         teachers: docs(teachersSnap),
         attendance: docs(attSnap),
-        payroll: Array.from(payrollById.values()),
+        payroll: docs(payrollSnap),
         loadedAt: Date.now(),
       };
       womenPayrollCache[month] = data;
@@ -6494,7 +6875,11 @@ function renderWomenPayrollRows(month, data) {
   const fmt = (n) =>
     (Math.round((n + Number.EPSILON) * 100) / 100).toLocaleString("ar-SA");
   const payrollById = new Map(data.payroll.map((p) => [p.id, p]));
-  const teachers = data.teachers.filter((t) => t.status !== "suspended");
+  // صف المديرة أولاً (تحضيرها في برنامج النساء بالمعرّف admin_main) ثم المعلمات
+  const teachers = [
+    { id: "admin_main", name: WOMEN_DIRECTOR_LABEL, isDirector: true },
+    ...data.teachers.filter((t) => t.status !== "suspended"),
+  ];
 
   tbody.innerHTML = teachers.length
     ? teachers
@@ -6508,24 +6893,37 @@ function renderWomenPayrollRows(month, data) {
             data.payroll,
           );
           const tid = escapeHtml(String(t.id));
-          const daysLabel = row.fiveDays ? "5 أيام" : "4 أيام";
+          const daysLabel = row.v2
+            ? payrollWorkDaysLabel(row.workDaysPerWeek)
+            : row.fiveDays
+              ? "5 أيام"
+              : "4 أيام";
           return `
-      <tr>
-        <td style="font-weight:700; text-align:right;">${escapeHtml(t.name || "")}</td>
+      <tr style="${t.isDirector ? "background: #fdfbf7;" : ""}">
+        <td style="font-weight:${t.isDirector ? 800 : 700}; text-align:right; color:${t.isDirector ? "var(--primary-brown)" : "inherit"};">${escapeHtml(t.name || "")}</td>
         <td style="text-align:center; white-space:nowrap;">${
-          isAdmin
-            ? `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700;"><input type="checkbox" style="width:18px; height:18px; cursor:pointer;" ${row.fiveDays ? "checked" : ""} data-tid="${tid}" data-field="fiveDays" onchange="saveWomenPayrollField(this)"><span>${daysLabel}</span></label>`
-            : daysLabel
+          !isAdmin
+            ? daysLabel
+            : row.v2
+              ? payrollWorkDaysSelectHtml(
+                  row.workDaysPerWeek,
+                  `data-tid="${tid}" data-field="workDays" onchange="saveWomenPayrollField(this)"`,
+                )
+              : `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700;"><input type="checkbox" style="width:18px; height:18px; cursor:pointer;" ${row.fiveDays ? "checked" : ""} data-tid="${tid}" data-field="fiveDays" onchange="saveWomenPayrollField(this)"><span>${daysLabel}</span></label>`
         }</td>
         <td>${
           isAdmin
-            ? `<input type="number" step="0.01" min="0" class="form-control" style="width:110px; display:inline-block;" value="${row.baseSalary}" data-tid="${tid}" data-field="baseSalary" onchange="saveWomenPayrollField(this)">`
+            ? `<input type="number" step="0.01" min="0" class="form-control" style="width:110px; display:inline-block;" value="${row.baseSalary}" ${row.baseCarried ? 'title="منقولة تلقائياً من الشهر السابق"' : ""} data-tid="${tid}" data-field="baseSalary" onchange="saveWomenPayrollField(this)">`
             : fmt(row.baseSalary)
         }</td>
         <td style="font-weight:700;">${row.workdays}</td>
         <td>${fmt(row.dailyRate)}</td>
         <td style="color:#2e7d32; font-weight:700;">${row.present}</td>
-        <td style="color:#6a1b9a; font-weight:700;">${row.extra}</td>
+        <td style="color:#6a1b9a; font-weight:700; white-space:nowrap;">${payrollExtraCellHtml(
+          row,
+          isAdmin,
+          `openPayrollExtraDays('women', '${tid}', '${month}')`,
+        )}</td>
         <td style="color:#c62828; font-weight:700;">${row.absent}</td>
         <td style="color:#1565c0; font-weight:700;">${row.excused}</td>
         <td>${
@@ -6546,7 +6944,7 @@ function renderWomenPayrollRows(month, data) {
 
   const at = new Date(data.loadedAt);
   if (statusEl)
-    statusEl.textContent = `التعديل هنا يُحفظ مباشرة في برنامج النساء (والمديرة هناك تطّلع عليه فقط). آخر تحميل: ${at.toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}`;
+    statusEl.textContent = `التعديل هنا يُحفظ مباشرة في برنامج النساء (والمديرة هناك تعدّل المسير أيضاً). آخر تحميل: ${at.toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 // حفظ حقل واحد من مسير معلمة (أيام الدوام، المكافأة الأساسية، الزيادة، الخصم) في قاعدة بيانات
@@ -6559,23 +6957,23 @@ window.saveWomenPayrollField = async function (el) {
   const month = document.getElementById("women-payroll-month")?.value || "";
   if (
     !teacherId ||
-    !["fiveDays", "baseSalary", "bonus", "deduction"].includes(field) ||
+    !["fiveDays", "workDays", "baseSalary", "bonus", "deduction"].includes(
+      field,
+    ) ||
     !/^\d{4}-\d{2}$/.test(month)
   )
     return;
   const data = womenPayrollCache[month];
   const rerender = () => renderWomenPayrollRows(month, data);
-  if ((field === "fiveDays" || field === "baseSalary") && !isFinanceAdminUser()) {
+  if (
+    (field === "fiveDays" || field === "workDays" || field === "baseSalary") &&
+    !isFinanceAdminUser()
+  ) {
     alert(
-      field === "fiveDays"
-        ? "⚠️ تحديد أيام الدوام متاح للمدير فقط."
-        : "⚠️ تعديل المكافأة الأساسية متاح للمدير فقط.",
+      field === "baseSalary"
+        ? "⚠️ تعديل المكافأة الأساسية متاح للمدير فقط."
+        : "⚠️ تحديد أيام الدوام متاح للمدير فقط.",
     );
-    rerender();
-    return;
-  }
-  if (!navigator.onLine) {
-    alert("⚠️ لا يوجد اتصال بالإنترنت، لم يُحفظ التعديل.");
     rerender();
     return;
   }
@@ -6583,19 +6981,39 @@ window.saveWomenPayrollField = async function (el) {
   const value =
     field === "fiveDays"
       ? el.checked === true
-      : field === "baseSalary" || field === "deduction"
-        ? Math.max(0, num || 0)
-        : num || 0;
+      : field === "workDays"
+        ? Math.min(7, Math.max(1, parseInt(el.value, 10) || 4))
+        : field === "baseSalary" || field === "deduction"
+          ? Math.max(0, num || 0)
+          : num || 0;
+  const fields = { [field]: value };
+  // المكافأة المُدخلة صراحة (ولو صفراً) تثبت لشهرها وتُنقل لما بعده
+  if (field === "baseSalary") fields.baseSalarySet = true;
+  el.disabled = true;
+  await saveWomenPayrollPatch(teacherId, month, fields);
+};
+
+// كتابة حقول من مسير معلمة (أو المديرة) في قاعدة بيانات برنامج النساء مباشرة دمجاً، فلا تمس
+// بقية حقول المستند (واعتماد يوم إضافي يُضاف لقائمة الاعتمادات ولا يمسح غيره)
+window.saveWomenPayrollPatch = async function (teacherId, month, fields) {
+  if (!canSeeWomenPayroll()) return false;
+  const data = womenPayrollCache[month];
+  const rerender = () => renderWomenPayrollRows(month, data);
+  if (!navigator.onLine) {
+    alert("⚠️ لا يوجد اتصال بالإنترنت، لم يُحفظ التعديل.");
+    rerender();
+    return false;
+  }
   const id = `payroll_${teacherId}_${month}`;
   const patch = {
     id,
     teacherId,
     month,
-    [field]: value,
+    ...fields,
     updatedBy: `${window.currentUser?.name || ""} (برنامج الرجال)`,
     updatedAt: Date.now(),
   };
-  el.disabled = true;
+  let ok = false;
   try {
     const db = getWomenPayrollDb();
     if (!db) throw new Error("no-firebase");
@@ -6608,10 +7026,20 @@ window.saveWomenPayrollField = async function (el) {
       new Promise((r) => setTimeout(() => r(false), 15000)),
     ]);
     if (!saved) throw new Error("timeout");
+    ok = true;
     if (data) {
       const i = data.payroll.findIndex((p) => p.id === id);
-      if (i >= 0) data.payroll[i] = { ...data.payroll[i], ...patch };
-      else data.payroll.push(patch);
+      const prev = i >= 0 ? data.payroll[i] : {};
+      const merged = { ...prev, ...patch };
+      if (fields.extraApproved)
+        merged.extraApproved = {
+          ...(prev.extraApproved && typeof prev.extraApproved === "object"
+            ? prev.extraApproved
+            : {}),
+          ...fields.extraApproved,
+        };
+      if (i >= 0) data.payroll[i] = merged;
+      else data.payroll.push(merged);
     }
   } catch (e) {
     console.warn("تعذر حفظ مسير النساء:", e);
@@ -6620,6 +7048,7 @@ window.saveWomenPayrollField = async function (el) {
     );
   }
   rerender();
+  return ok;
 };
 
 window.exportWomenPayrollExcel = function () {

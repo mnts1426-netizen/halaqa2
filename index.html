@@ -42,7 +42,7 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css?v=2026-12-19-01" />
+    <link rel="stylesheet" href="style.css?v=2026-12-20-01" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
@@ -2273,7 +2273,7 @@
                   <thead>
                     <tr>
                       <th>المعلم</th>
-                      <th>يداوم 5 أيام</th>
+                      <th>أيام الدوام في الأسبوع</th>
                       <th>المكافأة الأساسية (شهرياً)</th>
                       <th>أيام الدوام في الشهر</th>
                       <th>المستحق في اليوم</th>
@@ -2918,14 +2918,14 @@
             class="text-muted"
             style="font-size: 0.9rem; margin: 0 0 0.6rem"
           >
-            التعديل هنا يُحفظ مباشرة في برنامج النساء (والمديرة هناك تطّلع عليه فقط).
+            التعديل هنا يُحفظ مباشرة في برنامج النساء (والمديرة هناك تعدّل المسير أيضاً).
           </p>
           <div class="table-responsive">
             <table class="data-table" id="women-payroll-table">
               <thead>
                 <tr>
                   <th>المعلمة</th>
-                  <th>تداوم 5 أيام</th>
+                  <th>أيام الدوام في الأسبوع</th>
                   <th>المكافأة الأساسية (شهرياً)</th>
                   <th>أيام الدوام في الشهر</th>
                   <th>المستحق في اليوم</th>
@@ -3461,6 +3461,20 @@
                 id="circle-students-list"
                 class="checkbox-list-container"
               ></div>
+            </div>
+            <div class="form-group">
+              <label
+                style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 700"
+                ><input
+                  type="checkbox"
+                  id="circle-exclude-tamayuz"
+                  style="width: 18px; height: 18px"
+                /><span>مستثناة من التميز</span></label
+              >
+              <small class="text-muted"
+                >لا يُحسب لطلابها أي تميز، ولا يظهرون في شاشة التميز ولا في
+                تقاريره. وتعمل الحلقة في كل شيء آخر عادياً.</small
+              >
             </div>
           </div>
           <div class="modal-footer">
@@ -4710,12 +4724,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js?v=2026-12-19-01"></script>
-    <script src="firebase.js?v=2026-12-19-01"></script>
-    <script src="tasmeea.js?v=2026-12-19-01"></script>
-    <script src="admin.js?v=2026-12-19-01"></script>
-    <script src="reports.js?v=2026-12-19-01"></script>
-    <script src="app.js?v=2026-12-19-01"></script>
-    <script src="pwa-notifications.js?v=2026-12-19-01"></script>
+    <script src="config.js?v=2026-12-20-01"></script>
+    <script src="firebase.js?v=2026-12-20-01"></script>
+    <script src="tasmeea.js?v=2026-12-20-01"></script>
+    <script src="admin.js?v=2026-12-20-01"></script>
+    <script src="reports.js?v=2026-12-20-01"></script>
+    <script src="app.js?v=2026-12-20-01"></script>
+    <script src="pwa-notifications.js?v=2026-12-20-01"></script>
   </body>
 </html>
