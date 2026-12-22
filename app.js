@@ -1442,6 +1442,12 @@ window.isStudentTamayuzExcluded = function (studentId) {
 };
 
 function checkStudentCurrentWeekTamayuz(studentId, weekOffset = 0) {
+  // نفس الشروط مع تعديلات المدير اليدوية لكل أسبوع
+  if (typeof window.tamayuzWeekCheck === "function")
+    return window.tamayuzWeekCheck(
+      studentId,
+      weekOffset > 0 ? "w_" + weekOffset : "current",
+    );
   if (window.isStudentTamayuzExcluded(studentId)) return false;
   const now = new Date();
   const dayOfWeek = now.getDay();
@@ -2826,7 +2832,7 @@ window.openTasmeeaDetailsModal = function (type) {
   }
 
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center text-muted p-4">لا توجد بيانات لهذه القائمة في هذا التاريخ</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="text-center text-muted p-4">لا توجد بيانات لهذه القائمة في هذا التاريخ</td></tr>`;
   } else {
     let html = "";
     list.forEach((s, idx) => {
@@ -2847,9 +2853,11 @@ window.openTasmeeaDetailsModal = function (type) {
           <td><span style="font-weight: 600; color: var(--text-dark);">${escapeHtml(circleName)}</span></td>
           <td>${statusBadge}</td>
           <td>${tasmeeaSectionDisplay(tasm, "hifz", "—")}</td>
+          <td>${tasmRatingBadgeHtml(tasm, "hifz")}</td>
           <td>${tasmeeaSectionDisplay(tasm, "murajaa", "—")}</td>
+          <td>${tasmRatingBadgeHtml(tasm, "murajaa")}</td>
           <td>${tasmeeaSectionDisplay(tasm, "tilawa", "—")}</td>
-          <td><span class="badge badge-active">${escapeHtml(tasm.rating || tasm.hifzRating) || "—"}</span></td>
+          <td>${tasmRatingBadgeHtml(tasm, "tilawa")}</td>
           <td>${escapeHtml(tasm.studentNotes || tasm.adminNotes) || "—"}</td>
         </tr>
       `;
@@ -3856,4 +3864,30 @@ window.saveMyLook = function () {
   closeMyLook(true);
   applyMyLook();
   alert("✅ تم حفظ مظهرك. يظهر لك وحدك في كل دخول.");
+};
+
+// «سمّعوا» (البند 1): تقدير كل قسم وحده (الدرس الجديد، المراجعة، التلاوة) بدل تقدير عام
+window.tasmRatingBadgeHtml = function (tasm, section) {
+  if (!tasm) return "—";
+  if (
+    typeof isTasmeeaSectionStopped === "function" &&
+    isTasmeeaSectionStopped(tasm, section)
+  )
+    return "—";
+  const field = {
+    hifz: "hifzRating",
+    murajaa: "murajaaRating",
+    tilawa: "tilawaRating",
+  }[section];
+  let v = String((field && tasm[field]) || "").trim();
+  if (!v && section === "hifz") v = String(tasm.rating || "").trim();
+  if (!v || v === "—" || v === "-") return "—";
+  const color = v.includes("ممتاز")
+    ? "#2e7d32"
+    : v.includes("جيد جد")
+      ? "#1565c0"
+      : v === "جيد"
+        ? "#b78103"
+        : "#c62828";
+  return `<span class="badge" style="background:${color}; color:#fff;">${escapeHtml(v)}</span>`;
 };

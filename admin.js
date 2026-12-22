@@ -4538,6 +4538,11 @@ window.deleteTest = function (testId) {
 
 // لوحة التميز والشاشة الذكية
 function getSundayToWednesdayDatesForWeek(weekOption = "current") {
+  // أسبوع برقمه أو أسبوع الشاشة المثبّت (دفعة 2026-12-22): غير ذلك يبقى الحساب كما هو
+  if (typeof window.resolveTamayuzWeekOption === "function") {
+    const resolved = window.resolveTamayuzWeekOption(weekOption);
+    if (resolved) return resolved;
+  }
   const now = new Date();
   const dayOfWeek = now.getDay();
 
@@ -4657,6 +4662,9 @@ window.getTamayuzDisplayWeekLabel = function () {
 };
 
 function isStudentTamayuzForWeek(studentId, weekOption = "current") {
+  // تعديل المدير اليدوي للأسبوع أولاً ثم نفس الشروط (بفهرس أسرع)
+  if (typeof window.tamayuzWeekCheck === "function")
+    return window.tamayuzWeekCheck(studentId, weekOption);
   if (
     typeof window.isStudentTamayuzExcluded === "function" &&
     window.isStudentTamayuzExcluded(studentId)
@@ -4866,7 +4874,11 @@ window.renderScreenView = function () {
     });
   }
 
-  const trophyStudentIds = new Set(window.appStore?.trophyStudentIds || []);
+  const trophyStudentIds = new Set(
+    typeof getScreenTrophyIds === "function"
+      ? getScreenTrophyIds()
+      : window.appStore?.trophyStudentIds || [],
+  );
   const now = new Date();
   const todayStr = now.toISOString().split("T")[0];
 
@@ -5036,6 +5048,14 @@ window.renderScreenView = function () {
           </div>
         `;
       }
+    } else if (
+      window.screenCurrentSlide === "tests" &&
+      typeof buildScreenTestsSlideHtml === "function"
+    ) {
+      grid.innerHTML = buildScreenTestsSlideHtml(
+        shortenNameForScreen,
+        companionHonorific,
+      );
     } else if (window.screenCurrentSlide === "topcompleted") {
       const todayTasmeeaTop = (window.appStore?.tasmeea || []).filter(
         (t) => t.date === todayStr,
@@ -5179,14 +5199,23 @@ window.renderScreenView = function () {
     }
   };
 
-  const availableScreenSlides = ["stats", "topcompleted"];
-  if (qualifyingStudents.length > 0) availableScreenSlides.unshift("tamayuz");
+  // أقسام الشاشة حسب اختيار المدير (المتميزون، الاختبارات، الإحصائيات، المنجزون أولاً)
+  const availableScreenSlides =
+    typeof buildScreenSlideList === "function"
+      ? buildScreenSlideList(qualifyingStudents)
+      : ["stats", "topcompleted"];
+  if (
+    typeof buildScreenSlideList !== "function" &&
+    qualifyingStudents.length > 0
+  )
+    availableScreenSlides.unshift("tamayuz");
 
   if (!availableScreenSlides.includes(window.screenCurrentSlide)) {
     window.screenCurrentSlide = availableScreenSlides[0];
   }
 
   displayCurrentSlide();
+  if (typeof renderTamayuzControlCard === "function") renderTamayuzControlCard();
 
   if (window.screenFlipTimer) clearInterval(window.screenFlipTimer);
   if (availableScreenSlides.length > 1) {
@@ -9012,4 +9041,611 @@ window.assistantAsk = function (q) {
     .slice(0, 3)
     .map((x) => x.e.t);
   assistantChips(more.length ? more : undefined);
+};
+
+// ==========================================================================
+// دفعة 2026-12-22 (3) (البنود 7 و8 و9 و10 من ملف المدير):
+// - التحكم الكامل في التميز الأسبوعي: استعراض أي أسبوع، وحذف طالب أو إضافته يدوياً،
+//   واختيار الأسبوع الذي تعرضه الشاشة.
+// - إظهار أقسام الشاشة أو إخفاؤها.
+// - الاختبارات في الشاشة بشكل التميز (كل حلقة وحدها).
+// - سجل الكؤوس لكل أسبوع (لتقرير التميز والتقرير الشامل).
+// كلها تُحفظ في مستند الشاشة نفسه (screenOrder/current_order) بالدمج، فلا يُمس أي حقل قديم.
+// ==========================================================================
+
+function tmzYmd(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function tmzObj(v) {
+  return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+}
+
+// أيام الأحد إلى الأربعاء لأسبوع برقمه (الأسبوع 1 يبدأ الأحد 30 أغسطس 2026)
+window.getTamayuzWeekDaysByNum = function (n) {
+  const sunday = new Date(TAMAYUZ_WEEK_EPOCH_SUNDAY);
+  sunday.setDate(sunday.getDate() + (n - 1) * 7);
+  const days = [];
+  for (let i = 0; i < 4; i++) {
+    const d = new Date(sunday);
+    d.setDate(sunday.getDate() + i);
+    days.push(tmzYmd(d));
+  }
+  return days;
+};
+
+function tmzTodayWeekNum() {
+  return Math.max(1, getStudyWeekNumber(tmzYmd(new Date())) || 1);
+}
+
+// الأسبوع الذي تعرضه الشاشة تلقائياً: آخر أسبوع (أحد-أربعاء) انتهى
+function tmzAutoScreenWeekNum() {
+  const now = new Date();
+  const daysSinceWednesday = (now.getDay() - 3 + 7) % 7 || 7;
+  const sunday = new Date(now);
+  sunday.setDate(now.getDate() - daysSinceWednesday - 3);
+  return Math.max(1, getStudyWeekNumber(tmzYmd(sunday)) || 1);
+}
+
+window.getScreenFixedWeekNum = function () {
+  const n = parseInt(window.appStore?.screenTamayuzWeek, 10);
+  return n >= 1 ? n : 0;
+};
+
+window.getScreenWeekNum = function () {
+  return getScreenFixedWeekNum() || tmzAutoScreenWeekNum();
+};
+
+// تُستدعى أول getSundayToWednesdayDatesForWeek: أسبوع برقمه (wk_N)، أو أي أسبوع سابق (w_N)،
+// أو أسبوع الشاشة إن ثبّته المدير. غير ذلك يبقى الحساب القديم كما هو
+window.resolveTamayuzWeekOption = function (opt) {
+  const s = String(opt || "");
+  if (s === "screen_cycle") {
+    const fixed = getScreenFixedWeekNum();
+    return fixed ? getTamayuzWeekDaysByNum(fixed) : null;
+  }
+  let m = /^wk_(\d+)$/.exec(s);
+  if (m) return getTamayuzWeekDaysByNum(Math.max(1, parseInt(m[1], 10)));
+  m = /^w_(\d+)$/.exec(s);
+  if (m) {
+    const off = parseInt(m[1], 10);
+    const now = new Date();
+    const sunday = new Date(now);
+    sunday.setDate(now.getDate() - now.getDay() - off * 7);
+    const days = [];
+    for (let i = 0; i < 4; i++) {
+      const d = new Date(sunday);
+      d.setDate(sunday.getDate() + i);
+      days.push(tmzYmd(d));
+    }
+    return days;
+  }
+  return null;
+};
+
+// تعديلات المدير اليدوية لكل أسبوع: { "أحد الأسبوع": { add: [...], remove: [...] } }
+function tmzWeekOverride(sundayKey) {
+  const w = tmzObj(window.appStore?.tamayuzOverrides)[sundayKey];
+  return {
+    add: Array.isArray(w?.add) ? w.add.map(String) : [],
+    remove: Array.isArray(w?.remove) ? w.remove.map(String) : [],
+  };
+}
+
+window.getTamayuzOverrideForKey = function (studentId, sundayKey) {
+  if (!sundayKey) return null;
+  const ov = tmzWeekOverride(sundayKey);
+  const sid = String(studentId);
+  if (ov.remove.includes(sid)) return false;
+  if (ov.add.includes(sid)) return true;
+  return null;
+};
+
+// فهرس الحضور والتسميع (يُبنى مرة واحدة لكل عملية حساب كبيرة ثم يُترك، فلا يبقى قديماً)
+let __tmzActiveIdx = null;
+function buildTmzIndex() {
+  const A = new Map();
+  const T = new Map();
+  (window.appStore?.attendance || []).forEach((a) => {
+    if (!a || !a.date) return;
+    const k = a.studentId + "|" + a.date;
+    if (!A.has(k)) A.set(k, a);
+  });
+  (window.appStore?.tasmeea || []).forEach((t) => {
+    if (!t || !t.date) return;
+    const k = t.studentId + "|" + t.date;
+    if (!T.has(k)) T.set(k, t);
+  });
+  return { A, T };
+}
+
+window.withTamayuzIndex = function (fn) {
+  if (__tmzActiveIdx) return fn();
+  __tmzActiveIdx = buildTmzIndex();
+  try {
+    return fn();
+  } finally {
+    __tmzActiveIdx = null;
+  }
+};
+
+function tmzGet(kind, studentId, day) {
+  if (__tmzActiveIdx) return __tmzActiveIdx[kind].get(studentId + "|" + day);
+  const list =
+    kind === "A"
+      ? window.appStore?.attendance || []
+      : window.appStore?.tasmeea || [];
+  return list.find((x) => x.studentId === studentId && x.date === day);
+}
+
+function tmzCleanMumtazOrEmpty(r) {
+  if (!r) return true;
+  const clean = String(r).trim();
+  if (clean === "" || clean === "—" || clean === "-" || clean === "لا يوجد")
+    return true;
+  return clean.includes("ممتاز");
+}
+
+// نفس شروط التميز السابقة حرفياً: حضور الأيام الأربعة (المتأخر حاضر) وسجل تسميع لكل يوم وكل
+// تقديراته ممتاز أو فارغة، والحلقة غير مستثناة من التميز
+window.computeTamayuzForDays = function (studentId, days) {
+  if (
+    typeof window.isStudentTamayuzExcluded === "function" &&
+    window.isStudentTamayuzExcluded(studentId)
+  )
+    return false;
+  if (!days || days.length !== 4) return false;
+  for (const day of days) {
+    const att = tmzGet("A", studentId, day);
+    if (!att || (att.status !== "present" && att.status !== "late"))
+      return false;
+    const tasm = tmzGet("T", studentId, day);
+    if (!tasm) return false;
+    if (
+      !tmzCleanMumtazOrEmpty(tasm.hifzRating) ||
+      !tmzCleanMumtazOrEmpty(tasm.murajaaRating) ||
+      !tmzCleanMumtazOrEmpty(tasm.tilawaRating) ||
+      !tmzCleanMumtazOrEmpty(tasm.rating)
+    )
+      return false;
+  }
+  return true;
+};
+
+// الحكم النهائي لأسبوع: تعديل المدير اليدوي أولاً، ثم الحساب التلقائي
+window.tamayuzWeekCheck = function (studentId, weekOption) {
+  const days = getSundayToWednesdayDatesForWeek(weekOption);
+  const ov = getTamayuzOverrideForKey(studentId, days && days[0]);
+  if (ov !== null) return ov;
+  return computeTamayuzForDays(studentId, days);
+};
+
+window.isStudentTamayuzInWeekNum = function (studentId, n) {
+  const days = getTamayuzWeekDaysByNum(n);
+  const ov = getTamayuzOverrideForKey(studentId, days[0]);
+  if (ov !== null) return ov;
+  return computeTamayuzForDays(studentId, days);
+};
+
+// حساب المتميزين بفهرس واحد لكل استدعاء (أسرع بكثير، والنتيجة نفسها)
+(function () {
+  const orig = window.getQualifyingTamayuzStudents;
+  if (typeof orig !== "function") return;
+  window.getQualifyingTamayuzStudents = function (weekOption) {
+    return withTamayuzIndex(() => orig(weekOption));
+  };
+})();
+
+// --- الكؤوس لكل أسبوع ---
+function tmzTrophyByWeek() {
+  return tmzObj(window.appStore?.trophyByWeek);
+}
+
+// كؤوس أسبوع الشاشة: المحفوظة لذلك الأسبوع، وإلا القائمة القديمة كما كانت
+window.getScreenTrophyIds = function () {
+  const key = getScreenTamayuzWeekKey();
+  const map = tmzTrophyByWeek();
+  if (key && Array.isArray(map[key])) return map[key].slice();
+  // بعد أول كأس يُسجَّل بالأسبوع: كل أسبوع يبدأ بلا كأس (مثل المركز الأول)، وقبلها تبقى
+  // القائمة القديمة كما كانت حتى لا تختفي كؤوس الأسبوع الحالي بعد التحديث
+  if (Object.keys(map).length) return [];
+  return (window.appStore?.trophyStudentIds || []).slice();
+};
+
+window.setTrophyStudent = function (studentId) {
+  if (!window.currentUser || window.currentUser.role !== window.ROLES.ADMIN)
+    return;
+  const key = getScreenTamayuzWeekKey();
+  const current = new Set(getScreenTrophyIds());
+  if (current.has(studentId)) current.delete(studentId);
+  else current.add(studentId);
+  const ids = Array.from(current);
+  window.appStore.trophyStudentIds = ids;
+  window.appStore.trophyByWeek = { ...tmzTrophyByWeek() };
+  if (key) window.appStore.trophyByWeek[key] = ids;
+
+  if (typeof saveToCloud === "function") {
+    const payload = {
+      order: [...(window.appStore.screenOrder || [])],
+      trophyStudentIds: ids,
+    };
+    if (key) payload.trophyByWeek = { [key]: ids };
+    saveToCloud("screenOrder", "current_order", payload);
+  }
+  if (typeof saveLocalStore === "function") saveLocalStore();
+  renderScreenView();
+};
+
+// عدد كؤوس طالب في أسابيع من..إلى (يبدأ العدّ من هذا التحديث، فالكؤوس القديمة غير محفوظة)
+window.countStudentTrophies = function (studentId, fromWeek, toWeek) {
+  const map = tmzTrophyByWeek();
+  const sid = String(studentId);
+  let count = 0;
+  Object.keys(map).forEach((key) => {
+    const n = getStudyWeekNumber(key);
+    if (n === null || n < fromWeek || n > toWeek) return;
+    if (Array.isArray(map[key]) && map[key].map(String).includes(sid)) count++;
+  });
+  return count;
+};
+
+// --- أقسام الشاشة ---
+window.getScreenSlidesConfig = function () {
+  const s = tmzObj(window.appStore?.screenSlides);
+  return {
+    tamayuz: s.tamayuz !== false,
+    tests: s.tests !== false,
+    topcompleted: s.topcompleted !== false,
+    stats: s.stats !== false,
+  };
+};
+
+window.getScreenWeekTests = function () {
+  const n = getScreenWeekNum();
+  return (window.appStore?.tests || []).filter((t) => {
+    const w = getStudyWeekNumber(t && t.date);
+    return w !== null && w === n;
+  });
+};
+
+window.buildScreenSlideList = function (qualifyingStudents) {
+  const cfg = getScreenSlidesConfig();
+  if (cfg.tests && typeof window.ensureScreenTestsLoaded === "function")
+    window.ensureScreenTestsLoaded();
+  const list = [];
+  if (cfg.tamayuz && qualifyingStudents.length > 0) list.push("tamayuz");
+  if (cfg.tests && getScreenWeekTests().length > 0) list.push("tests");
+  if (cfg.stats) list.push("stats");
+  if (cfg.topcompleted) list.push("topcompleted");
+  if (!list.length) {
+    if (cfg.tamayuz) list.push("tamayuz");
+    else if (cfg.tests) list.push("tests");
+    else list.push("stats");
+  }
+  return list;
+};
+
+function ensureScreenTestsStyles() {
+  if (document.getElementById("screen-tests-styles")) return;
+  const st = document.createElement("style");
+  st.id = "screen-tests-styles";
+  st.textContent = `
+    .screen-test-row { display: flex; align-items: center; gap: 0.45rem; text-align: right; }
+    .screen-test-row .st-name { flex: 1 1 0; min-width: 5.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .st-type { font-size: 0.82em; opacity: 0.85; white-space: nowrap; flex: 0 1 6em; min-width: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+    .st-score { font-weight: 900; white-space: nowrap; flex: 0 0 2.6em; text-align: center; }
+    .st-rating { font-size: 0.82em; font-weight: 800; white-space: nowrap; flex: 0 1 4.8em; min-width: 0; overflow: hidden; text-align: center; }
+    .screen-tests-head { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78em; font-weight: 800; opacity: 0.75; padding: 0 0.8rem 0.25rem; }
+    .screen-tests-head .st-name { flex: 1 1 0; min-width: 5.5em; }
+    .screen-tests-head .st-type, .screen-tests-head .st-rating { font-size: 1em; opacity: 1; font-weight: 800; }
+  `;
+  document.head.appendChild(st);
+}
+
+// شريحة الاختبارات: كل حلقة في عمود، وفي كل صف الاسم والمرحلية والدرجة والتقدير (وإن ضاقت
+// المساحة لكثرة الحلقات يُكتفى بالاسم والدرجة)
+window.buildScreenTestsSlideHtml = function (shortName, honorific) {
+  ensureScreenTestsStyles();
+  const tests = getScreenWeekTests();
+  const students = window.appStore?.students || [];
+  const circles = window.appStore?.circles || [];
+  const nameOf = (s) => (typeof shortName === "function" ? shortName(s) : s);
+  const honorOf = (c) => (typeof honorific === "function" ? honorific(c) : "");
+  const weekLabel =
+    typeof getTamayuzDisplayWeekLabel === "function"
+      ? getTamayuzDisplayWeekLabel()
+      : "";
+
+  const head = `
+    <div class="screen-board-header">
+      <img src="report_logo_right.png" alt="شعار المَجْمَع" />
+      <div class="screen-board-title">
+        <h2>الاختبارات</h2>
+        <p>نتائج اختبارات المرحليات في الحلقات</p>
+        <p class="screen-board-period">${weekLabel}</p>
+      </div>
+      <img src="report_logo_left.png" alt="شعار المَجْمَع" />
+    </div>`;
+  const foot = `
+    <div class="screen-board-footer">
+      <span style="color: var(--primary-teal);">الشاشة الالكترونية للمَجْمَع</span>
+      <span>إدارة المَجْمَع القرآني</span>
+    </div>`;
+
+  if (!tests.length) {
+    return `
+      <div class="screen-board"><div class="screen-board-rail"></div><div class="screen-board-body">
+        ${head}
+        <p class="text-muted" style="text-align:center; font-size:1.2rem; padding:2rem 0;">لا توجد اختبارات مسجلة لهذا الأسبوع</p>
+        ${foot}
+      </div></div>`;
+  }
+
+  const groups = {};
+  tests.forEach((t) => {
+    const stu = students.find((s) => s.id === t.studentId);
+    if (!stu) return;
+    const cid = t.circleId || stu.circleId || "_none";
+    if (!groups[cid]) {
+      const c = circles.find((x) => x.id === cid);
+      groups[cid] = { cid, name: c ? c.name : "—", rows: [] };
+    }
+    groups[cid].rows.push({ stu, t });
+  });
+  const ordered = circles.map((c) => groups[c.id]).filter(Boolean);
+  Object.keys(groups).forEach((cid) => {
+    if (!ordered.includes(groups[cid])) ordered.push(groups[cid]);
+  });
+  const compact = ordered.length > 3;
+  const scoreNum = (v) => {
+    const n = parseFloat(String(v || "").replace(/[^\d.]/g, ""));
+    return isNaN(n) ? -1 : n;
+  };
+
+  const cols = ordered
+    .map((g, gIdx) => {
+      const pillClass = gIdx % 2 === 0 ? "gray" : "tan";
+      const rows = g.rows
+        .slice()
+        .sort(
+          (a, b) =>
+            scoreNum(b.t.score) - scoreNum(a.t.score) ||
+            String(a.stu.name || "").localeCompare(String(b.stu.name || ""), "ar"),
+        )
+        .map(
+          ({ stu, t }) => `
+          <div class="screen-pill ${pillClass} screen-test-row">
+            <span class="st-name">${escapeHtml(nameOf(stu.name))}</span>
+            ${compact ? "" : `<span class="st-type">${escapeHtml(t.type || "—")}</span>`}
+            <span class="st-score">${escapeHtml(t.score || "—")}</span>
+            ${compact ? "" : `<span class="st-rating">${escapeHtml(t.rating || "")}</span>`}
+          </div>`,
+        )
+        .join("");
+      const colHead = compact
+        ? `<div class="screen-tests-head"><span class="st-name">الاسم</span><span class="st-score">الدرجة</span></div>`
+        : `<div class="screen-tests-head"><span class="st-name">الاسم</span><span class="st-type">المرحلية</span><span class="st-score">الدرجة</span><span class="st-rating">التقدير</span></div>`;
+      return `
+        <div class="screen-circle-col">
+          <div class="screen-circle-title">${escapeHtml(g.name)} ${honorOf(g.name)}</div>
+          ${colHead}
+          ${rows}
+        </div>`;
+    })
+    .join("");
+
+  return `
+    <div class="screen-board"><div class="screen-board-rail"></div><div class="screen-board-body">
+      ${head}
+      <div class="screen-circle-cols tamayuz-cols" style="--tmz-cols: ${ordered.length <= 3 ? Math.max(1, ordered.length) : Math.ceil(ordered.length / 2)};">${cols}</div>
+      ${foot}
+    </div></div>`;
+};
+
+// --- بطاقة التحكم الكامل (للمدير في صفحة الشاشة) ---
+function tmzSaveScreenDoc(payload) {
+  if (typeof saveToCloud === "function")
+    saveToCloud("screenOrder", "current_order", payload);
+  if (typeof saveLocalStore === "function") saveLocalStore();
+}
+
+function tmzIsAdmin() {
+  return Boolean(
+    window.currentUser && window.currentUser.role === window.ROLES.ADMIN,
+  );
+}
+
+window.setScreenSlideEnabled = function (key, on) {
+  if (!tmzIsAdmin()) return;
+  window.appStore.screenSlides = {
+    ...tmzObj(window.appStore.screenSlides),
+    [key]: Boolean(on),
+  };
+  tmzSaveScreenDoc({ screenSlides: { [key]: Boolean(on) } });
+  renderScreenView();
+};
+
+window.setScreenTamayuzWeek = function (n) {
+  if (!tmzIsAdmin()) return;
+  const v = parseInt(n, 10) >= 1 ? parseInt(n, 10) : 0;
+  window.appStore.screenTamayuzWeek = v;
+  tmzSaveScreenDoc({ screenTamayuzWeek: v });
+  renderScreenView();
+};
+
+window.selectTamayuzControlWeek = function (n) {
+  window.__tmzCtlWeek = parseInt(n, 10) || tmzTodayWeekNum();
+  renderTamayuzControlCard();
+};
+
+window.tmzOverrideAction = function (studentId, action) {
+  if (!tmzIsAdmin()) return;
+  const n = window.__tmzCtlWeek || getScreenWeekNum();
+  const days = getTamayuzWeekDaysByNum(n);
+  const key = days[0];
+  const stu = (window.appStore?.students || []).find(
+    (s) => String(s.id) === String(studentId),
+  );
+  if (!stu) return;
+  if (
+    action === "remove" &&
+    !confirm(`حذف «${stu.name}» من متميزي الأسبوع ${n}؟`)
+  )
+    return;
+  const sid = String(studentId);
+  const ov = tmzWeekOverride(key);
+  const auto = withTamayuzIndex(() => computeTamayuzForDays(stu.id, days));
+  ov.add = ov.add.filter((x) => x !== sid);
+  ov.remove = ov.remove.filter((x) => x !== sid);
+  if (action === "remove" && auto) ov.remove.push(sid);
+  if (action === "add" && !auto) ov.add.push(sid);
+  window.appStore.tamayuzOverrides = {
+    ...tmzObj(window.appStore.tamayuzOverrides),
+    [key]: ov,
+  };
+  tmzSaveScreenDoc({ tamayuzOverrides: { [key]: ov } });
+  renderScreenView();
+  if (typeof renderTamayuzBoard === "function") renderTamayuzBoard();
+};
+
+window.tmzAddSelectedStudent = function () {
+  const sel = document.getElementById("tmz-ctl-add-select");
+  if (!sel || !sel.value) {
+    alert("اختر الطالب أولاً.");
+    return;
+  }
+  tmzOverrideAction(sel.value, "add");
+};
+
+window.renderTamayuzControlCard = function () {
+  const screenView = document.getElementById("view-screen");
+  let card = document.getElementById("tamayuz-control-card");
+  if (!tmzIsAdmin() || !screenView) {
+    if (card) card.style.display = "none";
+    return;
+  }
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "tamayuz-control-card";
+    card.className = "card mt-3 no-print";
+    const firstCard = screenView.querySelector(".card");
+    if (firstCard) firstCard.after(card);
+    else screenView.appendChild(card);
+  }
+  card.style.display = "";
+
+  const todayWeek = tmzTodayWeekNum();
+  const screenWeek = getScreenWeekNum();
+  const fixed = getScreenFixedWeekNum();
+  if (!window.__tmzCtlWeek) window.__tmzCtlWeek = screenWeek;
+  const n = Math.min(Math.max(1, window.__tmzCtlWeek), Math.max(todayWeek, screenWeek));
+  const days = getTamayuzWeekDaysByNum(n);
+  const key = days[0];
+  const ov = tmzWeekOverride(key);
+  const cfg = getScreenSlidesConfig();
+  const label = (w) =>
+    typeof getStudyWeekLabel === "function" ? getStudyWeekLabel(w) : `الأسبوع ${w}`;
+
+  let weekOpts = "";
+  for (let w = Math.max(todayWeek, screenWeek); w >= 1; w--) {
+    weekOpts += `<option value="${w}" ${w === n ? "selected" : ""}>${escapeHtml(label(w))}</option>`;
+  }
+  let screenOpts = `<option value="0" ${fixed ? "" : "selected"}>تلقائي (آخر أسبوع انتهى)</option>`;
+  for (let w = Math.max(todayWeek, screenWeek); w >= 1; w--) {
+    screenOpts += `<option value="${w}" ${fixed === w ? "selected" : ""}>${escapeHtml(label(w))}</option>`;
+  }
+
+  const active = (window.appStore?.students || []).filter(
+    (s) => s.status === "active",
+  );
+  const circleName = (s) => {
+    const c = (window.appStore?.circles || []).find((x) => x.id === s.circleId);
+    return c ? c.name : "—";
+  };
+  const rows = [];
+  const removed = [];
+  withTamayuzIndex(() => {
+    active.forEach((s) => {
+      const auto = computeTamayuzForDays(s.id, days);
+      const sid = String(s.id);
+      if (ov.remove.includes(sid)) {
+        if (auto) removed.push(s);
+      } else if (auto) rows.push({ s, manual: false });
+      else if (ov.add.includes(sid)) rows.push({ s, manual: true });
+    });
+  });
+  rows.sort((a, b) =>
+    String(a.s.name || "").localeCompare(String(b.s.name || ""), "ar"),
+  );
+  const inList = new Set(rows.map((r) => String(r.s.id)));
+  const addOpts = active
+    .filter((s) => !inList.has(String(s.id)))
+    .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ar"))
+    .map(
+      (s) =>
+        `<option value="${escapeHtml(String(s.id))}">${escapeHtml(s.name)} — ${escapeHtml(circleName(s))}</option>`,
+    )
+    .join("");
+
+  const chk = (k, text) =>
+    `<label style="display:inline-flex; align-items:center; gap:0.3rem; font-weight:700; cursor:pointer;"><input type="checkbox" style="width:18px; height:18px;" ${cfg[k] ? "checked" : ""} onchange="setScreenSlideEnabled('${k}', this.checked)"> ${text}</label>`;
+
+  const rowsHtml = rows.length
+    ? rows
+        .map(
+          ({ s, manual }, i) => `
+        <tr>
+          <td style="text-align:center;">${i + 1}</td>
+          <td style="font-weight:700;">${escapeHtml(s.name)}</td>
+          <td>${escapeHtml(circleName(s))}</td>
+          <td>${manual ? '<span class="badge badge-warning">➕ مضاف يدوياً</span>' : '<span class="badge badge-active">تلقائي (حقق الشروط)</span>'}</td>
+          <td style="text-align:center;"><button class="btn btn-danger btn-sm" onclick="tmzOverrideAction('${escapeHtml(String(s.id))}', 'remove')">🗑️ حذف</button></td>
+        </tr>`,
+        )
+        .join("")
+    : `<tr><td colspan="5" class="text-center text-muted p-3">لا يوجد المتميزون في هذا الأسبوع</td></tr>`;
+
+  const removedHtml = removed.length
+    ? `<div style="margin-top:0.7rem; font-size:0.9rem;"><b>محذوفون يدوياً من هذا الأسبوع:</b> ${removed
+        .map(
+          (s) =>
+            `<span style="display:inline-flex; align-items:center; gap:0.3rem; margin:0.2rem 0.4rem;">${escapeHtml(s.name)} <button class="btn btn-outline-brown btn-sm" onclick="tmzOverrideAction('${escapeHtml(String(s.id))}', 'restore')">↩️ إرجاع</button></span>`,
+        )
+        .join("")}</div>`
+    : "";
+
+  card.innerHTML = `
+    <div class="card-header flex-between" style="flex-wrap:wrap; gap:0.5rem;">
+      <h3 style="font-size: 1.1rem; font-weight: 800; margin: 0">🗓️ التحكم الكامل في التميز الأسبوعي</h3>
+    </div>
+    <div style="padding: 0.2rem 1rem 1rem; display:flex; flex-direction:column; gap:0.9rem;">
+      <div style="display:flex; flex-wrap:wrap; gap:0.6rem 1.2rem; align-items:center;">
+        <b>أقسام الشاشة:</b>
+        ${chk("tamayuz", "المتميزون")}
+        ${chk("tests", "الاختبارات")}
+        ${chk("stats", "إحصائيات اليوم")}
+        ${chk("topcompleted", "المنجزون أولاً")}
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+        <b>الأسبوع الظاهر في الشاشة:</b>
+        <select class="form-control" style="width:auto; min-width:240px;" onchange="setScreenTamayuzWeek(this.value)">${screenOpts}</select>
+        <span class="text-muted" style="font-size:0.85rem;">${fixed ? "📌 مثبّت حتى تعيده إلى «تلقائي»" : `يعرض الآن: ${escapeHtml(label(screenWeek))}`}</span>
+      </div>
+      <div style="border-top:1px dashed #ddd; padding-top:0.8rem; display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+        <b>استعراض أسبوع وتعديله:</b>
+        <select class="form-control" style="width:auto; min-width:240px;" onchange="selectTamayuzControlWeek(this.value)">${weekOpts}</select>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead><tr><th style="width:45px; text-align:center;">م</th><th>الطالب</th><th>الحلقة</th><th>طريقة الدخول</th><th style="text-align:center;">إجراء</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      ${removedHtml}
+      <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+        <b>إضافة طالب لهذا الأسبوع:</b>
+        <select id="tmz-ctl-add-select" class="form-control" style="width:auto; min-width:260px;"><option value="">— اختر —</option>${addOpts}</select>
+        <button class="btn btn-primary btn-sm" onclick="tmzAddSelectedStudent()">➕ إضافة</button>
+      </div>
+    </div>`;
 };

@@ -717,7 +717,7 @@ function watchAppTheme() {
 }
 
 // رقم إصدار هذه النسخة: يجب أن يطابق ما في ملف version.json المرفوع معها
-const APP_BUILD_VERSION = "2026-12-22-02";
+const APP_BUILD_VERSION = "2026-12-22-03";
 window.APP_BUILD_VERSION = APP_BUILD_VERSION;
 
 // مقارنة رقمين بصيغة السنة-الشهر-اليوم-الرقم: موجب إن كان الأول أحدث
@@ -1278,6 +1278,14 @@ function applySpecialCloudCollection(col, cloudItems) {
       firstPlace && typeof firstPlace === "object" && !Array.isArray(firstPlace)
         ? firstPlace
         : {};
+    // التحكم الكامل في التميز وأقسام الشاشة والكؤوس لكل أسبوع (دفعة 2026-12-22)
+    const scrObj = (v) =>
+      v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    window.appStore.tamayuzOverrides = scrObj(cloudItems[0]?.tamayuzOverrides);
+    window.appStore.trophyByWeek = scrObj(cloudItems[0]?.trophyByWeek);
+    window.appStore.screenSlides = scrObj(cloudItems[0]?.screenSlides);
+    const scrWeek = parseInt(cloudItems[0]?.screenTamayuzWeek, 10);
+    window.appStore.screenTamayuzWeek = scrWeek >= 1 ? scrWeek : 0;
   }
 }
 
@@ -1595,6 +1603,7 @@ async function syncAndPurgeDataFromCloud(options) {
 // عند التبديل التالي للشرائح. تُعاد تهيئة الاستماع كل ساعتين بمؤشرات محدَّثة.
 // ==========================================================================
 const SCREEN_LIVE_COLLECTIONS = [
+  "tests",
   "students",
   "teachers",
   "circles",

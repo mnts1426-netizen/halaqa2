@@ -652,6 +652,7 @@ function generateReport() {
         <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">أيام الاستئذان</th>
         <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">أيام الغياب</th>
         <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">بطاقات التميز</th>
+        <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">الكؤوس 🏆</th>
         <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">مرحليات</th>
         <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">ممتاز</th>
         <th style="padding: 10px 8px; text-align: center; border: 1px solid #2E657E;">جيد جداً</th>
@@ -674,7 +675,7 @@ function generateReport() {
 
     if (students.length === 0) {
       bodyHtml =
-        '<tr><td colspan="12" class="text-center text-muted p-4">لا توجد بيانات مطابقة للطلاب</td></tr>';
+        '<tr><td colspan="13" class="text-center text-muted p-4">لا توجد بيانات مطابقة للطلاب</td></tr>';
     } else {
       students.forEach((s, idx) => {
         let attList = (window.appStore.attendance || []).filter(
@@ -700,15 +701,13 @@ function generateReport() {
           (a) => a.status === "absent",
         ).length;
 
-        let tamayuzCount = 0;
-        for (let w = 0; w < 16; w++) {
-          if (
-            typeof checkStudentCurrentWeekTamayuz === "function" &&
-            checkStudentCurrentWeekTamayuz(s.id, w)
-          ) {
-            tamayuzCount++;
-          }
-        }
+        // بطاقات التميز والكؤوس داخل فترة التقرير نفسها (البند 10)
+        const tmzStat =
+          typeof window.studentTamayuzStatsInRange === "function"
+            ? window.studentTamayuzStatsInRange(s.id, dateFrom || "", dateTo || "")
+            : { cards: 0, trophies: 0 };
+        const tamayuzCount = tmzStat.cards;
+        const tamayuzTrophies = tmzStat.trophies;
 
         const testsCount = (window.appStore.tests || []).filter(
           (t) => t.studentId === s.id,
@@ -744,6 +743,7 @@ function generateReport() {
             <td style="padding: 8px; font-weight: 800; color: #1565c0; border: 1px solid #2E657E;">${excusedCount}</td>
             <td style="padding: 8px; font-weight: 800; color: #c62828; border: 1px solid #2E657E;">${absentCount}</td>
             <td style="padding: 8px; font-weight: 800; color: #2E657E; border: 1px solid #2E657E;">${tamayuzCount}</td>
+            <td style="padding: 8px; font-weight: 800; color: #b78103; border: 1px solid #2E657E;">${tamayuzTrophies}</td>
             <td style="padding: 8px; font-weight: 800; border: 1px solid #2E657E;">${testsCount}</td>
             <td style="padding: 8px; font-weight: 800; color: #2e7d32; border: 1px solid #2E657E;">${countRatingTotal("ممتاز")}</td>
             <td style="padding: 8px; font-weight: 800; color: #2E657E; border: 1px solid #2E657E;">${countRatingTotal("جيد جداً")}</td>
@@ -1414,3 +1414,483 @@ function printOfficialReport() {
     setTimeout(triggerPrint, 2500);
   }
 }
+
+// ==========================================================================
+// دفعة 2026-12-22 (3) (البنود 5 و10 و11 من ملف المدير):
+// - تقرير حضور المعلمين بتحديد الفترة (من - إلى) ولشخص واحد أو للكل.
+// - تقرير التميز حسب التاريخ: كل البطاقات وأسابيعها وعدد الكؤوس.
+// - تقرير المسير لشهر.
+// تُضاف أنواعاً جديدة دون تغيير أي تقرير قديم (عدا تقرير التميز الذي صار بالتاريخ).
+// ==========================================================================
+
+const NEW_REPORT_C1 = "#2E657E";
+const NEW_REPORT_C2 = "#DDECF3";
+const NEW_REPORT_C3 = "#C9A227";
+
+function canSeePayrollReport() {
+  try {
+    return Boolean(isFinanceAdminUser() || isFinanceTeacherUser());
+  } catch (e) {
+    return false;
+  }
+}
+
+function isReportAdminUser() {
+  return Boolean(window.currentUser && window.currentUser.role === "admin");
+}
+
+// خيارات التقارير الجديدة وحقولها (تُضاف للصفحة مرة واحدة)
+function ensureNewReportControls() {
+  const typeSel = document.getElementById("report-type-select");
+  if (typeSel && !typeSel.querySelector('option[value="teacher_attendance"]')) {
+    const o1 = document.createElement("option");
+    o1.value = "teacher_attendance";
+    o1.className = "nav-admin-only";
+    o1.textContent = "تقرير حضور المعلمين";
+    const o2 = document.createElement("option");
+    o2.value = "payroll_report";
+    o2.textContent = "تقرير المسير";
+    o2.dataset.payrollReport = "1";
+    typeSel.appendChild(o1);
+    typeSel.appendChild(o2);
+    typeSel.addEventListener("focus", syncNewReportOptions);
+    typeSel.addEventListener("pointerdown", syncNewReportOptions);
+  }
+  const studentGroup = document.getElementById("report-student-group");
+  if (studentGroup && !document.getElementById("report-teacher-group")) {
+    const g = document.createElement("div");
+    g.className = "form-group";
+    g.id = "report-teacher-group";
+    g.style.display = "none";
+    g.innerHTML = `<label>المعلم</label><select id="report-teacher-select" class="form-control"></select>`;
+    studentGroup.after(g);
+    const m = document.createElement("div");
+    m.className = "form-group";
+    m.id = "report-month-group";
+    m.style.display = "none";
+    m.innerHTML = `<label>الشهر</label><input type="month" id="report-month" class="form-control" />`;
+    g.after(m);
+  }
+}
+
+function syncNewReportOptions() {
+  const typeSel = document.getElementById("report-type-select");
+  if (!typeSel) return;
+  const pr = typeSel.querySelector('option[value="payroll_report"]');
+  if (pr) {
+    const hide = !canSeePayrollReport();
+    pr.hidden = hide;
+    pr.disabled = hide;
+    if (hide && pr.selected) typeSel.selectedIndex = 0;
+  }
+  const ta = typeSel.querySelector('option[value="teacher_attendance"]');
+  if (ta) {
+    const hide = !isReportAdminUser();
+    ta.hidden = hide;
+    ta.disabled = hide;
+    if (hide && ta.selected) typeSel.selectedIndex = 0;
+  }
+}
+
+function reportDirectorName() {
+  try {
+    return `${window.appStore?.settings?.directorName || "صالح ال ناشع"} (المدير)`;
+  } catch (e) {
+    return "مدير";
+  }
+}
+
+function populateReportTeacherSelect() {
+  const sel = document.getElementById("report-teacher-select");
+  if (!sel) return;
+  const prev = sel.value || "all";
+  const teachers = (window.appStore?.teachers || [])
+    .slice()
+    .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ar"));
+  let html = `<option value="all">كل المعلمين</option>`;
+  html += `<option value="admin_main">${escapeHtml(reportDirectorName())}</option>`;
+  teachers.forEach((t) => {
+    html += `<option value="${escapeHtml(String(t.id))}">${escapeHtml(t.name || "")}${t.status === "suspended" ? " (موقوف)" : ""}</option>`;
+  });
+  sel.innerHTML = html;
+  sel.value = [...sel.options].some((o) => o.value === prev) ? prev : "all";
+}
+
+(function () {
+  const orig = handleReportTypeChange;
+  window.handleReportTypeChange = function () {
+    ensureNewReportControls();
+    orig();
+    syncNewReportOptions();
+    const t = document.getElementById("report-type-select")?.value;
+    const show = (id, on) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = on ? "block" : "none";
+    };
+    const setLabel = (groupId, text) => {
+      const lbl = document.querySelector(`#${groupId} label`);
+      if (lbl) lbl.textContent = text;
+    };
+    show("report-teacher-group", t === "teacher_attendance");
+    show("report-month-group", t === "payroll_report");
+    if (t === "teacher_attendance" || t === "payroll_report" || t === "tamayuz") {
+      document.getElementById("report-week-range-group")?.classList.add("style-hidden");
+    }
+    if (t === "teacher_attendance") {
+      populateReportTeacherSelect();
+      show("report-circle-group", false);
+      show("report-student-group", false);
+      show("report-date-from-group", true);
+      show("report-date-to-group", true);
+      setLabel("report-date-from-group", "من تاريخ");
+    } else if (t === "payroll_report") {
+      show("report-circle-group", false);
+      show("report-student-group", false);
+      show("report-date-from-group", false);
+      show("report-date-to-group", false);
+      const mi = document.getElementById("report-month");
+      if (mi && !mi.value) {
+        const now = new Date();
+        mi.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      }
+    } else if (t === "tamayuz") {
+      show("report-circle-group", true);
+      show("report-student-group", true);
+      show("report-date-from-group", true);
+      show("report-date-to-group", true);
+      setLabel("report-date-from-group", "من تاريخ");
+    }
+  };
+})();
+
+document.addEventListener("DOMContentLoaded", () => {
+  ensureNewReportControls();
+  syncNewReportOptions();
+});
+
+// --- أسابيع التميز داخل فترة: الأسبوع يدخل إن كان أربعاؤه (يوم اكتمال التميز) داخل الفترة ---
+function tamayuzWeeksInRange(from, to) {
+  const todayWeek =
+    typeof getStudyWeekNumber === "function"
+      ? Math.max(1, getStudyWeekNumber(toLocalDateStr(new Date())) || 1)
+      : 1;
+  const weeks = [];
+  for (let w = 1; w <= todayWeek; w++) {
+    const days = getTamayuzWeekDaysByNum(w);
+    const wed = days[3];
+    if ((!from || wed >= from) && (!to || wed <= to)) weeks.push(w);
+  }
+  return weeks;
+}
+
+window.studentTamayuzStatsInRange = function (studentId, from, to, weeksArg) {
+  const weeks = weeksArg || tamayuzWeeksInRange(from, to);
+  const got = weeks.filter((w) => isStudentTamayuzInWeekNum(studentId, w));
+  const trophies = weeks.length
+    ? countStudentTrophies(studentId, weeks[0], weeks[weeks.length - 1])
+    : 0;
+  return { cards: got.length, weeks: got, trophies };
+};
+
+function newReportPeriodText(from, to) {
+  if (from && to) return `من ${formatHijriDate(from)} إلى ${formatHijriDate(to)}`;
+  if (from) return `من ${formatHijriDate(from)}`;
+  if (to) return `حتى ${formatHijriDate(to)}`;
+  return "كامل الفترة المسجلة";
+}
+
+// نفس طريقة عرض التقارير الحالية (الترويسة الرسمية والجدول والتذييل) حتى يعمل معها
+// تصدير Excel وPDF وWord والطباعة كما هي
+function renderNewReportResult(title, rightText, leftText, headHtml, bodyHtml, circleLabel) {
+  const wrapper = document.getElementById("report-results-wrapper");
+  if (!wrapper) return;
+  wrapper.style.display = "block";
+  wrapper.dataset.reportTitle = title;
+  wrapper.dataset.reportCircle = circleLabel || rightText || "";
+  const chrome = window.buildOfficialPrintChrome(title, rightText, "", leftText);
+  const adjustedFooter = chrome.footer
+    ? chrome.footer.replace(
+        /margin-top:\s*[^;"]+;/i,
+        "margin-top: 12px; page-break-inside: avoid; break-inside: avoid; page-break-before: auto; break-before: auto;",
+      )
+    : "";
+  wrapper._chromeHeader = chrome.header;
+  wrapper._chromeFooter = adjustedFooter;
+  wrapper.innerHTML = `
+    <style>
+      #report-results-table tbody tr:nth-child(even) { background-color: ${NEW_REPORT_C2} !important; }
+      #report-results-table thead th { background-color: ${NEW_REPORT_C1} !important; border-bottom-color: ${NEW_REPORT_C3} !important; }
+    </style>
+    <div style="border: 2.5px double ${NEW_REPORT_C1}; border-radius: 8px; padding: 1.5rem; background: #ffffff; box-shadow: 0 4px 20px rgba(0,0,0,0.05); margin-top: 1rem; margin-right: 12px;">
+      ${chrome.header}
+      <div class="table-responsive" style="margin-bottom: 0.8rem;">
+        <table class="data-table" id="report-results-table" style="width: 100%; border-collapse: collapse; border: 1.5px solid ${NEW_REPORT_C1};">
+          <thead id="report-thead">${headHtml}</thead>
+          <tbody id="report-tbody">${bodyHtml}</tbody>
+        </table>
+      </div>
+      ${adjustedFooter}
+    </div>
+  `;
+}
+
+const NR_TH = `padding: 9px 6px; text-align: center; border: 1px solid ${NEW_REPORT_C1};`;
+const NR_TD = `padding: 7px 6px; text-align: center; border: 1px solid ${NEW_REPORT_C1};`;
+
+// --- تقرير حضور المعلمين ---
+const TA_STATUS = {
+  present: { short: "ح", label: "حاضر", color: "#2e7d32" },
+  late: { short: "ت", label: "متأخر", color: "#b78103" },
+  absent: { short: "غ", label: "غائب", color: "#c62828" },
+  excused: { short: "س", label: "مستأذن", color: "#1565c0" },
+};
+
+function buildTeacherAttendanceReport() {
+  const from = document.getElementById("report-date-from")?.value || "";
+  const to = document.getElementById("report-date-to")?.value || "";
+  if (from && to && from > to) {
+    alert("⚠️ تاريخ البداية بعد تاريخ النهاية.");
+    return;
+  }
+  const who = document.getElementById("report-teacher-select")?.value || "all";
+  const teachers = window.appStore?.teachers || [];
+  const nameOf = (id) => {
+    if (id === "admin_main") return reportDirectorName();
+    const t = teachers.find((x) => String(x.id) === String(id));
+    if (!t) return "";
+    return `${t.name || ""}${t.status === "suspended" ? " (موقوف)" : ""}`;
+  };
+  const records = (window.appStore?.teacherAttendance || []).filter(
+    (a) =>
+      a &&
+      a.date &&
+      TA_STATUS[a.status] &&
+      (!from || a.date >= from) &&
+      (!to || a.date <= to) &&
+      (who === "all" || String(a.teacherId) === String(who)) &&
+      nameOf(a.teacherId),
+  );
+  const title = "تقرير حضور المعلمين";
+  const left = `الفترة / ${newReportPeriodText(from, to)}`;
+  const legend = Object.values(TA_STATUS)
+    .map((s) => `<span style="color:${s.color}; font-weight:900;">${s.short}</span> = ${s.label}`)
+    .join("، ");
+
+  let head = "";
+  let body = "";
+
+  if (who !== "all") {
+    const list = records.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    head = `<tr><th style="width:40px; ${NR_TH}">م</th><th style="${NR_TH}">اليوم والتاريخ</th><th style="${NR_TH}">الحالة</th><th style="${NR_TH}">وقت الحضور</th><th style="${NR_TH}">ملاحظات</th></tr>`;
+    const counts = { present: 0, late: 0, absent: 0, excused: 0 };
+    list.forEach((a, i) => {
+      counts[a.status]++;
+      const s = TA_STATUS[a.status];
+      body += `<tr><td style="${NR_TD}">${i + 1}</td><td style="${NR_TD}">${escapeHtml(formatArabicDayAndDate(a.date))}</td><td style="${NR_TD} font-weight:800; color:${s.color};">${s.label}</td><td style="${NR_TD}">${escapeHtml(a.time || "—")}</td><td style="${NR_TD} text-align:right;">${escapeHtml(a.notes || "—")}</td></tr>`;
+    });
+    if (!list.length)
+      body = `<tr><td colspan="5" style="${NR_TD} color:#777;">لا يوجد تحضير مسجل في هذه الفترة</td></tr>`;
+    body += `<tr><td colspan="5" style="${NR_TD} font-weight:900; background:#f7f3e8;">${Object.keys(counts)
+      .map((k) => `<span style="color:${TA_STATUS[k].color}; margin:0 0.6rem;">${TA_STATUS[k].label}: ${counts[k]}</span>`)
+      .join("")}</td></tr>`;
+    renderNewReportResult(title, nameOf(who), left, head, body, nameOf(who));
+    return;
+  }
+
+  const byTeacher = new Map();
+  const dates = new Set();
+  records.forEach((a) => {
+    const k = String(a.teacherId);
+    if (!byTeacher.has(k)) byTeacher.set(k, new Map());
+    byTeacher.get(k).set(a.date, a.status);
+    dates.add(a.date);
+  });
+  const dateList = Array.from(dates).sort();
+  const showDays = dateList.length > 0 && dateList.length <= 31;
+  const ids = Array.from(byTeacher.keys()).sort((a, b) => {
+    if (a === "admin_main") return -1;
+    if (b === "admin_main") return 1;
+    return nameOf(a).localeCompare(nameOf(b), "ar");
+  });
+
+  const dayNames = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
+  head = `<tr><th style="width:34px; ${NR_TH}">م</th><th style="${NR_TH}">الاسم</th>${
+    showDays
+      ? dateList
+          .map((d) => {
+            const dt = new Date(d + "T00:00:00");
+            return `<th style="${NR_TH} font-size:0.72rem; padding:4px 2px;">${dayNames[dt.getDay()]}<br>${escapeHtml(getHijriShortLabel(dt) || d.slice(5))}</th>`;
+          })
+          .join("")
+      : ""
+  }<th style="${NR_TH}">حاضر</th><th style="${NR_TH}">متأخر</th><th style="${NR_TH}">غائب</th><th style="${NR_TH}">مستأذن</th></tr>`;
+
+  ids.forEach((id, i) => {
+    const m = byTeacher.get(id);
+    const counts = { present: 0, late: 0, absent: 0, excused: 0 };
+    m.forEach((st) => counts[st]++);
+    const cells = showDays
+      ? dateList
+          .map((d) => {
+            const st = m.get(d);
+            return st
+              ? `<td style="${NR_TD} padding:4px 2px; font-weight:900; color:${TA_STATUS[st].color};">${TA_STATUS[st].short}</td>`
+              : `<td style="${NR_TD} padding:4px 2px; color:#bbb;">·</td>`;
+          })
+          .join("")
+      : "";
+    body += `<tr><td style="${NR_TD}">${i + 1}</td><td style="${NR_TD} text-align:right; font-weight:800; white-space:nowrap;">${escapeHtml(nameOf(id))}</td>${cells}<td style="${NR_TD} font-weight:800; color:#2e7d32;">${counts.present}</td><td style="${NR_TD} font-weight:800; color:#b78103;">${counts.late}</td><td style="${NR_TD} font-weight:800; color:#c62828;">${counts.absent}</td><td style="${NR_TD} font-weight:800; color:#1565c0;">${counts.excused}</td></tr>`;
+  });
+  const colCount = 6 + (showDays ? dateList.length : 0);
+  if (!ids.length)
+    body = `<tr><td colspan="${colCount}" style="${NR_TD} color:#777;">لا يوجد تحضير مسجل في هذه الفترة</td></tr>`;
+  else
+    body += `<tr><td colspan="${colCount}" style="${NR_TD} text-align:right; font-size:0.85rem; background:#f7f3e8;">${showDays ? legend : "الفترة طويلة (أكثر من 31 يوماً مسجلاً)، فيُعرض المجموع فقط. اختر فترة أقصر لعرض كل يوم."}</td></tr>`;
+  renderNewReportResult(title, "كل المعلمين", left, head, body, "كل المعلمين");
+}
+
+// --- تقرير المسير ---
+function buildPayrollReport() {
+  if (!canSeePayrollReport()) {
+    alert("⚠️ تقرير المسير غير متاح لهذا الحساب.");
+    return;
+  }
+  const mi = document.getElementById("report-month");
+  const now = new Date();
+  const month =
+    (mi && mi.value) ||
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const fmt = (n) =>
+    (Math.round((n + Number.EPSILON) * 100) / 100).toLocaleString("ar-SA");
+  const staff = [
+    { id: "admin_main", name: reportDirectorName(), isDirector: true },
+    ...(window.appStore?.teachers || []).filter((t) => t.status !== "suspended"),
+  ];
+  const head = `<tr>
+    <th style="width:34px; ${NR_TH}">م</th><th style="${NR_TH}">الاسم</th><th style="${NR_TH}">الوظيفة</th>
+    <th style="${NR_TH}">أيام الدوام</th><th style="${NR_TH}">المكافأة الأساسية</th><th style="${NR_TH}">أيام الشهر</th>
+    <th style="${NR_TH}">قيمة اليوم</th><th style="${NR_TH}">الحضور</th><th style="${NR_TH}">أيام إضافية</th>
+    <th style="${NR_TH}">الغياب</th><th style="${NR_TH}">الاستئذان</th><th style="${NR_TH}">الزيادة</th>
+    <th style="${NR_TH}">الخصم</th><th style="${NR_TH}">الصافي</th></tr>`;
+  let body = "";
+  let sumTotal = 0;
+  let sumBase = 0;
+  staff.forEach((t, i) => {
+    const rec = getPayrollRecord(t.id, month);
+    const row = computePayrollRow(t.id, month, rec);
+    sumTotal += row.total;
+    sumBase += row.baseSalary;
+    const role = t.isDirector
+      ? "مدير"
+      : typeof getTeacherJobRole === "function"
+        ? getTeacherJobRole(t)
+        : "";
+    body += `<tr>
+      <td style="${NR_TD}">${i + 1}</td>
+      <td style="${NR_TD} text-align:right; font-weight:800; white-space:nowrap;">${escapeHtml(t.name || "")}</td>
+      <td style="${NR_TD}">${escapeHtml(role)}</td>
+      <td style="${NR_TD}">${escapeHtml(String(payrollDaysLabelOf(row)))}</td>
+      <td style="${NR_TD}">${fmt(row.baseSalary)}</td>
+      <td style="${NR_TD}">${row.workdays}</td>
+      <td style="${NR_TD}">${fmt(row.dailyRate)}</td>
+      <td style="${NR_TD} color:#2e7d32; font-weight:800;">${row.present}</td>
+      <td style="${NR_TD} color:#6a1b9a; font-weight:800;">${row.extra || 0}</td>
+      <td style="${NR_TD} color:#c62828; font-weight:800;">${row.absent}</td>
+      <td style="${NR_TD} color:#1565c0; font-weight:800;">${row.excused}</td>
+      <td style="${NR_TD}">${fmt(row.bonus)}</td>
+      <td style="${NR_TD} color:#c62828;">${fmt(row.deduction)}</td>
+      <td style="${NR_TD} font-weight:900; color:${row.total < 0 ? "#c62828" : NEW_REPORT_C1};">${fmt(row.total)}</td>
+    </tr>`;
+  });
+  body += `<tr><td colspan="4" style="${NR_TD} font-weight:900; background:#f7f3e8;">الإجمالي</td><td style="${NR_TD} font-weight:900; background:#f7f3e8;">${fmt(sumBase)}</td><td colspan="8" style="${NR_TD} background:#f7f3e8;"></td><td style="${NR_TD} font-weight:900; background:#f7f3e8; color:${NEW_REPORT_C1};">${fmt(sumTotal)}</td></tr>`;
+  const [yy, mm] = month.split("-").map(Number);
+  let monthLabel = month;
+  try {
+    monthLabel = new Intl.DateTimeFormat("ar", { month: "long", year: "numeric" }).format(new Date(yy, mm - 1, 1));
+  } catch (e) {}
+  renderNewReportResult("تقرير المسير", "مسير الرواتب", `الشهر / ${monthLabel}`, head, body, `المسير_${month}`);
+}
+
+// --- تقرير التميز حسب التاريخ ---
+function buildTamayuzReportByDate() {
+  const from = document.getElementById("report-date-from")?.value || "";
+  const to = document.getElementById("report-date-to")?.value || "";
+  if (from && to && from > to) {
+    alert("⚠️ تاريخ البداية بعد تاريخ النهاية.");
+    return;
+  }
+  const circleId = document.getElementById("report-circle-select")?.value || "all";
+  const studentId = document.getElementById("report-student-select")?.value || "all";
+  const allCircles = circleId === "all";
+  const circles = window.appStore?.circles || [];
+  const circle = circles.find((c) => c.id === circleId);
+  const weeks = tamayuzWeeksInRange(from, to);
+
+  let students = (window.appStore?.students || [])
+    .filter(
+      (s) =>
+        (allCircles || studentInCircle(s, circleId)) &&
+        (s.status === "active" ||
+          (s.status !== "pending" && studentHasRecordsInRange(s.id, from, to))),
+    )
+    .map(markInactiveStudentName);
+  if (studentId !== "all") students = students.filter((s) => s.id === studentId);
+
+  const rows = [];
+  withTamayuzIndex(() => {
+    students.forEach((s) => {
+      const st = studentTamayuzStatsInRange(s.id, from, to, weeks);
+      if (st.cards > 0 || st.trophies > 0) rows.push({ s, st });
+    });
+  });
+  rows.sort(
+    (a, b) =>
+      b.st.cards - a.st.cards ||
+      b.st.trophies - a.st.trophies ||
+      String(a.s.name || "").localeCompare(String(b.s.name || ""), "ar"),
+  );
+
+  const head = `<tr><th style="width:40px; ${NR_TH}">م</th><th style="${NR_TH}">اسم الطالب</th>${allCircles ? `<th style="${NR_TH}">الحلقة</th>` : ""}<th style="${NR_TH}">بطاقات التميز</th><th style="${NR_TH}">أسابيع التميز</th><th style="${NR_TH}">الكؤوس 🏆</th></tr>`;
+  const cols = allCircles ? 6 : 5;
+  let body = "";
+  let sumCards = 0;
+  let sumTrophies = 0;
+  rows.forEach(({ s, st }, i) => {
+    sumCards += st.cards;
+    sumTrophies += st.trophies;
+    const cName = allCircles
+      ? (circles.find((c) => c.id === s.circleId) || {}).name || "—"
+      : "";
+    body += `<tr><td style="${NR_TD}">${i + 1}</td><td style="${NR_TD} text-align:right; font-weight:800; white-space:nowrap;">⭐ ${escapeHtml(s.name)}</td>${allCircles ? `<td style="${NR_TD}">${escapeHtml(cName)}</td>` : ""}<td style="${NR_TD} font-weight:900; color:${NEW_REPORT_C1};">${st.cards}</td><td style="${NR_TD}">${st.weeks.map((w) => `الأسبوع ${w}`).join("، ")}</td><td style="${NR_TD} font-weight:900; color:#b78103;">${st.trophies}</td></tr>`;
+  });
+  if (!rows.length)
+    body = `<tr><td colspan="${cols}" style="${NR_TD} color:#777;">لا توجد بطاقات تميز في هذه الفترة</td></tr>`;
+  else
+    body += `<tr><td colspan="${allCircles ? 3 : 2}" style="${NR_TD} font-weight:900; background:#f7f3e8;">الإجمالي</td><td style="${NR_TD} font-weight:900; background:#f7f3e8;">${sumCards}</td><td style="${NR_TD} background:#f7f3e8; font-size:0.8rem;">عدّ الكؤوس يبدأ من تحديث ديسمبر 2026</td><td style="${NR_TD} font-weight:900; background:#f7f3e8;">${sumTrophies}</td></tr>`;
+  const right = allCircles ? "كل الحلقات" : circle ? circle.name : "";
+  renderNewReportResult("تقرير التميز", right, `الفترة / ${newReportPeriodText(from, to)}`, head, body, right);
+}
+
+function runNewReportType(t) {
+  if (t === "teacher_attendance") {
+    if (!isReportAdminUser()) {
+      alert("⚠️ تقرير حضور المعلمين للإدارة فقط.");
+      return;
+    }
+    return buildTeacherAttendanceReport();
+  }
+  if (t === "payroll_report") return buildPayrollReport();
+  if (t === "tamayuz") return buildTamayuzReportByDate();
+}
+
+// التقارير القديمة تبقى كما هي، مع فهرس واحد لحساب التميز (التقرير الشامل) حتى لا يبطؤ
+(function () {
+  const origGenerate = generateReport;
+  window.generateReport = function () {
+    const t = document.getElementById("report-type-select")?.value;
+    if (t === "teacher_attendance" || t === "payroll_report" || t === "tamayuz") {
+      return runNewReportType(t);
+    }
+    return withTamayuzIndex(() => origGenerate());
+  };
+})();
