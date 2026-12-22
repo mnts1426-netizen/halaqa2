@@ -955,6 +955,7 @@ function buildStudentAccordionCard(
               <div class="form-group mb-2">
                 <label style="font-size: 0.82rem;">مقرر اليوم</label>
                 <input type="text" class="form-control" name="hifz_surah" value="${escapeHtml(initialHifz)}" ${stopDis("hifz")} placeholder="مثال: البقرة (1-15)">
+                ${mushafPickBtnHtml(student.id, "hifz_surah", stopDis("hifz"))}
               </div>
               <div class="form-group mb-2">
                 <label style="font-size: 0.82rem;">التقدير</label>
@@ -974,6 +975,7 @@ function buildStudentAccordionCard(
               <div class="form-group mb-2">
                 <label style="font-size: 0.82rem;">مقرر اليوم</label>
                 <input type="text" class="form-control" name="murajaa_surah" value="${escapeHtml(initialMurajaa)}" ${stopDis("murajaa")} placeholder="مثال: سورة يس كاملة">
+                ${mushafPickBtnHtml(student.id, "murajaa_surah", stopDis("murajaa"))}
               </div>
               <div class="form-group mb-2">
                 <label style="font-size: 0.82rem;">التقدير</label>
@@ -993,6 +995,7 @@ function buildStudentAccordionCard(
               <div class="form-group mb-2">
                 <label style="font-size: 0.82rem;">مقرر اليوم</label>
                 <input type="text" class="form-control" name="tilawa_surah" value="${escapeHtml(initialTilawa)}" ${stopDis("tilawa")} placeholder="مثال: آل عمران (1-20)">
+                ${mushafPickBtnHtml(student.id, "tilawa_surah", stopDis("tilawa"))}
               </div>
               <div class="form-group mb-2">
                 <label style="font-size: 0.82rem;">التقدير</label>
@@ -1712,3 +1715,400 @@ function saveStudentTasmeea(e, studentId) {
   );
   renderTasmeeaStudents();
 }
+
+// ==========================================================================
+// المصحف (تجريبي، للمدير فقط): تحديد مقرر اليوم بتحديد الآيات من المصحف مباشرة.
+// النص بالرسم العثماني من خدمة api.alquran.cloud (ترقيم صفحات مصحف المدينة 604)، يُحمَّل صفحةً
+// صفحة عند الفتح فقط. لا يكتب أي شيء في قاعدة البيانات: زر الاعتماد يملأ خانة "مقرر اليوم"
+// فقط، ثم يعتمد المدير القسم بزره المعتاد
+// ==========================================================================
+const MUSHAF_SURAHS =
+  "الفاتحة|البقرة|آل عمران|النساء|المائدة|الأنعام|الأعراف|الأنفال|التوبة|يونس|هود|يوسف|الرعد|إبراهيم|الحجر|النحل|الإسراء|الكهف|مريم|طه|الأنبياء|الحج|المؤمنون|النور|الفرقان|الشعراء|النمل|القصص|العنكبوت|الروم|لقمان|السجدة|الأحزاب|سبأ|فاطر|يس|الصافات|ص|الزمر|غافر|فصلت|الشورى|الزخرف|الدخان|الجاثية|الأحقاف|محمد|الفتح|الحجرات|ق|الذاريات|الطور|النجم|القمر|الرحمن|الواقعة|الحديد|المجادلة|الحشر|الممتحنة|الصف|الجمعة|المنافقون|التغابن|الطلاق|التحريم|الملك|القلم|الحاقة|المعارج|نوح|الجن|المزمل|المدثر|القيامة|الإنسان|المرسلات|النبأ|النازعات|عبس|التكوير|الانفطار|المطففين|الانشقاق|البروج|الطارق|الأعلى|الغاشية|الفجر|البلد|الشمس|الليل|الضحى|الشرح|التين|العلق|القدر|البينة|الزلزلة|العاديات|القارعة|التكاثر|العصر|الهمزة|الفيل|قريش|الماعون|الكوثر|الكافرون|النصر|المسد|الإخلاص|الفلق|الناس".split(
+    "|",
+  );
+const MUSHAF_START_PAGES = [
+  1, 2, 50, 77, 106, 128, 151, 177, 187, 208, 221, 235, 249, 255, 262, 267,
+  282, 293, 305, 312, 322, 332, 342, 350, 359, 367, 377, 385, 396, 404, 411,
+  415, 418, 428, 434, 440, 446, 453, 458, 467, 477, 483, 489, 496, 499, 502,
+  507, 511, 515, 518, 520, 523, 526, 528, 531, 534, 537, 542, 545, 549, 551,
+  553, 554, 556, 558, 560, 562, 564, 566, 568, 570, 572, 574, 575, 577, 578,
+  580, 582, 583, 585, 586, 587, 587, 589, 590, 591, 591, 592, 593, 594, 595,
+  595, 596, 596, 597, 597, 598, 598, 599, 599, 600, 600, 601, 601, 601, 602,
+  602, 602, 603, 603, 603, 604, 604, 604,
+];
+const MUSHAF_API = "https://api.alquran.cloud/v1";
+const mushafPageCache = new Map();
+let mushafCtx = null;
+let mushafLastPage = 1;
+
+function mushafArNum(n) {
+  return String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
+}
+
+function mushafNorm(t) {
+  return String(t || "")
+    .replace(/[\u064B-\u0652\u0670\u0640\u06E1-\u06ED]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .trim();
+}
+
+// "البقرة (1-5)" أو "سورة البقرة (7)" → {surah, from, to}
+function mushafParse(value) {
+  const m = String(value || "").match(
+    /^\s*(?:سورة\s+)?(.+?)\s*\(\s*(\d+)\s*(?:[-–]\s*(\d+))?\s*\)\s*$/,
+  );
+  if (!m) return null;
+  const idx = MUSHAF_SURAHS.findIndex((n) => mushafNorm(n) === mushafNorm(m[1]));
+  if (idx < 0) return null;
+  const a = parseInt(m[2], 10);
+  const b = m[3] ? parseInt(m[3], 10) : a;
+  if (!(a > 0) || !(b > 0)) return null;
+  return { surah: idx + 1, from: Math.min(a, b), to: Math.max(a, b), done: true };
+}
+
+window.mushafPickBtnHtml = function (studentId, fieldName, disabledAttr) {
+  if (window.currentUser?.role !== window.ROLES.ADMIN) return "";
+  return `<button type="button" class="btn btn-sm btn-outline-brown no-print" style="font-size:0.78rem; padding:2px 10px; margin-top:4px;" ${disabledAttr || ""} onclick="openMushafPicker('${escapeHtml(String(studentId))}', '${fieldName}')">📖 من المصحف <span style="background:#c9a24a; color:#fff; border-radius:6px; padding:0 5px; font-size:0.68rem;">تجريبي</span></button>`;
+};
+
+function mushafEnsureAssets() {
+  if (!document.getElementById("mushaf-font")) {
+    const l = document.createElement("link");
+    l.id = "mushaf-font";
+    l.rel = "stylesheet";
+    l.href =
+      "https://fonts.googleapis.com/css2?family=Amiri+Quran&display=swap";
+    document.head.appendChild(l);
+  }
+  if (document.getElementById("mushaf-style")) return;
+  const st = document.createElement("style");
+  st.id = "mushaf-style";
+  st.textContent = `
+#mushaf-overlay{position:fixed;inset:0;z-index:10050;background:#f4efe4;display:none;flex-direction:column;direction:rtl;font-family:'IBM Plex Sans Arabic','Tajawal',sans-serif}
+#mushaf-overlay.open{display:flex}
+.mushaf-bar{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#fff;border-bottom:1px solid #e6dcc6}
+.mushaf-bar b{display:block;font-size:15px;color:#1d3a47}
+.mushaf-bar small{color:#7a6f5c;font-size:12px}
+.mushaf-x{width:38px;height:38px;border-radius:11px;border:none;background:#f2eee5;font-size:18px;cursor:pointer}
+.mushaf-chip{margin-inline-start:auto;background:#f6ebcf;color:#8a6a1c;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+.mushaf-nav{display:flex;gap:6px;align-items:center;padding:8px 14px;flex-wrap:wrap}
+.mushaf-nav select,.mushaf-nav input{border:1px solid #ddd2bb;border-radius:10px;padding:6px 8px;font:inherit;background:#fff}
+.mushaf-nav input{width:70px;text-align:center}
+.mushaf-nav button{border:1px solid #ddd2bb;background:#fff;border-radius:10px;padding:6px 12px;font:inherit;font-weight:700;cursor:pointer}
+.mushaf-scroll{flex:1;overflow:auto;padding:4px 12px 12px}
+.mushaf-page{max-width:760px;margin:0 auto;background:#fffdf7;border:1px solid #e9dcb8;border-radius:16px;box-shadow:0 8px 24px rgba(13,37,54,.07);padding:14px 16px;position:relative}
+.mushaf-page::before{content:"";position:absolute;inset:6px;border:1.5px solid #e2cf9c;border-radius:12px;pointer-events:none}
+.mushaf-ph{display:flex;justify-content:space-between;font-size:12px;color:#8a7440;font-weight:700;padding:0 6px}
+.mushaf-sura{margin:10px 4px 6px;text-align:center;background:linear-gradient(90deg,#f3e6c3,#fbf3dd,#f3e6c3);border:1px solid #dcc58a;border-radius:10px;padding:4px;font-family:'Amiri Quran','Amiri',serif;font-size:20px;color:#5d4a17}
+.mushaf-basm{text-align:center;font-family:'Amiri Quran','Amiri',serif;font-size:20px;color:#2b2414;margin-bottom:2px}
+.mushaf-q{font-family:'Amiri Quran','Amiri',serif;font-size:22px;line-height:2.3;text-align:justify;color:#1f1a10;padding:0 6px}
+.mushaf-ayah{cursor:pointer;border-radius:6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:0 1px}
+.mushaf-ayah:hover{background:rgba(14,107,122,.07)}
+.mushaf-ayah.sel{background:rgba(201,162,74,.30)}
+.mushaf-ayah.is-start::before{content:"بداية";font-family:'IBM Plex Sans Arabic',sans-serif;font-size:10px;font-weight:700;color:#fff;background:#0e6b7a;border-radius:6px;padding:0 5px;line-height:16px;vertical-align:super;margin:0 2px}
+.mushaf-ayah.is-end::after{content:"نهاية";font-family:'IBM Plex Sans Arabic',sans-serif;font-size:10px;font-weight:700;color:#fff;background:#0e6b7a;border-radius:6px;padding:0 5px;line-height:16px;vertical-align:super;margin:0 2px}
+.mushaf-n{color:#9a7a26;font-size:.8em;white-space:nowrap}
+.mushaf-msg{text-align:center;padding:40px 10px;color:#6b6355;font-weight:700}
+.mushaf-sheet{background:#fff;border-radius:20px 20px 0 0;box-shadow:0 -10px 30px rgba(13,37,54,.12);padding:12px 14px 14px}
+.mushaf-selbox{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#f4f9fa;border:1.5px solid #cfe5ea;border-radius:14px;padding:8px 12px}
+.mushaf-selbox b{font-size:15px;color:#0e6b7a}
+.mushaf-count{background:#e7f0fb;color:#1f5fa8;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+.mushaf-acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.mushaf-acts button{flex:1;min-width:120px;border-radius:14px;padding:11px 8px;font:inherit;font-weight:800;cursor:pointer;border:1.5px solid #d6e4e8;background:#fff;color:#0e4f5c}
+.mushaf-acts .go{background:linear-gradient(135deg,#12808f,#0d5566);color:#fff;border:none}
+.mushaf-acts .go:disabled{opacity:.45;cursor:not-allowed}
+.mushaf-unbig{display:none}
+#mushaf-overlay.big .mushaf-nav,#mushaf-overlay.big .mushaf-sheet,#mushaf-overlay.big .mushaf-bar{display:none}
+#mushaf-overlay.big .mushaf-q{font-size:34px;line-height:2.4}
+#mushaf-overlay.big .mushaf-sura,#mushaf-overlay.big .mushaf-basm{font-size:30px}
+#mushaf-overlay.big .mushaf-page{max-width:1100px}
+#mushaf-overlay.big .mushaf-unbig{display:block;position:fixed;top:12px;left:12px;z-index:2;border:none;border-radius:12px;background:#0d5566;color:#fff;font:inherit;font-weight:800;padding:8px 14px;cursor:pointer}
+@media print{#mushaf-overlay{display:none!important}}
+`;
+  document.head.appendChild(st);
+}
+
+function mushafBuildOverlay() {
+  let ov = document.getElementById("mushaf-overlay");
+  if (ov) return ov;
+  ov = document.createElement("div");
+  ov.id = "mushaf-overlay";
+  const opts = MUSHAF_SURAHS.map(
+    (n, i) => `<option value="${i + 1}">${mushafArNum(i + 1)}. ${n}</option>`,
+  ).join("");
+  ov.innerHTML = `
+    <div class="mushaf-bar">
+      <button type="button" class="mushaf-x" title="إغلاق" onclick="closeMushafPicker()">✕</button>
+      <div><b id="mushaf-title">المصحف</b><small id="mushaf-sub">اضغط أول آية ثم آخر آية</small></div>
+      <span class="mushaf-chip">تجريبي</span>
+    </div>
+    <div class="mushaf-nav">
+      <select id="mushaf-surah" onchange="mushafGo(MUSHAF_START_PAGES[this.value - 1])">${opts}</select>
+      <button type="button" onclick="mushafGo((mushafCtx ? mushafCtx.page : 1) - 1)">› السابقة</button>
+      <input id="mushaf-page-input" type="number" min="1" max="604" title="رقم الصفحة" onchange="mushafGo(parseInt(this.value, 10) || 1)">
+      <button type="button" onclick="mushafGo((mushafCtx ? mushafCtx.page : 1) + 1)">التالية ‹</button>
+    </div>
+    <div class="mushaf-scroll"><div class="mushaf-page" id="mushaf-page-body"></div></div>
+    <div class="mushaf-sheet">
+      <div class="mushaf-selbox">
+        <div><small style="color:#6b7f86">المقرر المحدد من المصحف</small><br><b id="mushaf-sel-text">لم يُحدَّد بعد</b></div>
+        <span class="mushaf-count" id="mushaf-sel-count" style="display:none"></span>
+      </div>
+      <div class="mushaf-acts">
+        <button type="button" class="go" id="mushaf-approve" disabled onclick="mushafApprove()">اعتماد في الخانة</button>
+        <button type="button" onclick="mushafToggleBig()">⤢ تكبير للطالب</button>
+        <button type="button" onclick="mushafClearSel()">مسح التحديد</button>
+      </div>
+    </div>
+    <button type="button" class="mushaf-unbig" onclick="mushafToggleBig()">⤡ رجوع</button>`;
+  document.body.appendChild(ov);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && ov.classList.contains("open")) {
+      if (ov.classList.contains("big")) mushafToggleBig();
+      else closeMushafPicker();
+    }
+  });
+  return ov;
+}
+
+async function mushafFetchJson(url) {
+  const ctl =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  const t = setTimeout(() => ctl && ctl.abort(), 12000);
+  try {
+    const r = await fetch(url, ctl ? { signal: ctl.signal } : {});
+    if (!r.ok) throw new Error("http " + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function mushafLoadPage(p) {
+  if (mushafPageCache.has(p)) return mushafPageCache.get(p);
+  const j = await mushafFetchJson(`${MUSHAF_API}/page/${p}/quran-uthmani`);
+  const ayahs = j && j.data && Array.isArray(j.data.ayahs) ? j.data.ayahs : [];
+  if (!ayahs.length) throw new Error("empty");
+  mushafPageCache.set(p, ayahs);
+  return ayahs;
+}
+
+window.openMushafPicker = async function (studentId, fieldName) {
+  if (window.currentUser?.role !== window.ROLES.ADMIN) {
+    alert("⚠️ المصحف (تجريبي) متاح للمدير فقط حالياً.");
+    return;
+  }
+  const card = document.getElementById(`tasmeea-card-${studentId}`);
+  const input = card ? card.querySelector(`input[name="${fieldName}"]`) : null;
+  if (!input) return;
+  if (input.disabled) {
+    alert("⚠️ هذا القسم متوقف لهذا الطالب.");
+    return;
+  }
+  const labels = {
+    hifz_surah: "الحفظ",
+    murajaa_surah: "المراجعة",
+    tilawa_surah: "التلاوة",
+  };
+  const student = (window.appStore?.students || []).find(
+    (s) => s.id === studentId,
+  );
+  mushafEnsureAssets();
+  const ov = mushafBuildOverlay();
+  const parsed = mushafParse(input.value);
+  mushafCtx = {
+    studentId,
+    fieldName,
+    label: labels[fieldName] || "",
+    page: 0,
+    sel: parsed,
+  };
+  document.getElementById("mushaf-title").textContent =
+    `المصحف · ${student ? student.name : ""}`;
+  document.getElementById("mushaf-sub").textContent =
+    `خانة ${mushafCtx.label}: اضغط أول آية ثم آخر آية`;
+  document.getElementById("mushaf-approve").textContent =
+    `اعتماد في خانة ${mushafCtx.label}`;
+  ov.classList.remove("big");
+  ov.classList.add("open");
+  document.body.style.overflow = "hidden";
+  mushafUpdateSheet();
+  let page = mushafLastPage || 1;
+  if (parsed) {
+    page = MUSHAF_START_PAGES[parsed.surah - 1];
+    if (parsed.from > 1) {
+      try {
+        const j = await mushafFetchJson(
+          `${MUSHAF_API}/ayah/${parsed.surah}:${parsed.from}/quran-uthmani`,
+        );
+        if (j && j.data && j.data.page) page = j.data.page;
+      } catch (e) {}
+    }
+  }
+  mushafGo(page);
+};
+
+window.closeMushafPicker = function () {
+  const ov = document.getElementById("mushaf-overlay");
+  if (!ov) return;
+  if (document.fullscreenElement && document.exitFullscreen)
+    document.exitFullscreen().catch(() => {});
+  ov.classList.remove("open", "big");
+  document.body.style.overflow = "";
+};
+
+window.mushafGo = async function (p) {
+  if (!mushafCtx) return;
+  p = Math.min(604, Math.max(1, parseInt(p, 10) || 1));
+  mushafCtx.page = p;
+  mushafLastPage = p;
+  const body = document.getElementById("mushaf-page-body");
+  const pin = document.getElementById("mushaf-page-input");
+  if (pin) pin.value = p;
+  if (!body) return;
+  if (!mushafPageCache.has(p))
+    body.innerHTML = '<div class="mushaf-msg">⏳ جاري تحميل الصفحة...</div>';
+  let ayahs;
+  try {
+    ayahs = await mushafLoadPage(p);
+  } catch (e) {
+    if (mushafCtx.page !== p) return;
+    body.innerHTML = `<div class="mushaf-msg">📶 تعذّر تحميل الصفحة. تأكد من الإنترنت.<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="mushafGo(${p})">إعادة المحاولة</button></div>`;
+    return;
+  }
+  if (mushafCtx.page !== p) return;
+  let html = `<div class="mushaf-ph"><span>الجزء ${mushafArNum(ayahs[0].juz)}</span><span>صفحة ${mushafArNum(p)}</span></div>`;
+  let open = false;
+  ayahs.forEach((a) => {
+    const s = a.surah && a.surah.number;
+    const n = a.numberInSurah;
+    let text = String(a.text || "").replace(/\ufeff/g, "");
+    if (n === 1) {
+      if (open) html += "</div>";
+      open = false;
+      html += `<div class="mushaf-sura">سورة ${MUSHAF_SURAHS[s - 1] || ""}</div>`;
+      if (s !== 1 && s !== 9) {
+        const w = text.split(" ");
+        if (mushafNorm(w[0]) === "بسم") text = w.slice(4).join(" ");
+        html += '<div class="mushaf-basm">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</div>';
+      }
+    }
+    if (!open) html += '<div class="mushaf-q">';
+    open = true;
+    html += `<span class="mushaf-ayah" data-s="${s}" data-a="${n}" onclick="mushafTap(${s}, ${n})">${escapeHtml(text)} <span class="mushaf-n">﴿${mushafArNum(n)}﴾</span></span> `;
+  });
+  if (open) html += "</div>";
+  body.innerHTML = html;
+  const sel = document.getElementById("mushaf-surah");
+  if (sel) sel.value = String(ayahs[ayahs.length - 1].surah.number);
+  const sc = body.closest(".mushaf-scroll");
+  if (sc) sc.scrollTop = 0;
+  mushafPaintSel();
+  // تحميل الصفحة التالية مسبقاً
+  if (p < 604) mushafLoadPage(p + 1).catch(() => {});
+};
+
+window.mushafTap = function (s, a) {
+  if (!mushafCtx) return;
+  const sel = mushafCtx.sel;
+  if (!sel || sel.done || sel.surah !== s)
+    mushafCtx.sel = { surah: s, from: a, to: a, done: false };
+  else
+    mushafCtx.sel = {
+      surah: s,
+      from: Math.min(sel.from, a),
+      to: Math.max(sel.from, a),
+      done: true,
+    };
+  mushafPaintSel();
+  mushafUpdateSheet();
+};
+
+window.mushafClearSel = function () {
+  if (!mushafCtx) return;
+  mushafCtx.sel = null;
+  mushafPaintSel();
+  mushafUpdateSheet();
+};
+
+function mushafPaintSel() {
+  const sel = mushafCtx && mushafCtx.sel;
+  document.querySelectorAll("#mushaf-page-body .mushaf-ayah").forEach((el) => {
+    const s = parseInt(el.dataset.s, 10);
+    const a = parseInt(el.dataset.a, 10);
+    const inSel = !!sel && s === sel.surah && a >= sel.from && a <= sel.to;
+    el.classList.toggle("sel", inSel);
+    el.classList.toggle("is-start", inSel && a === sel.from);
+    el.classList.toggle("is-end", inSel && a === sel.to && sel.done);
+  });
+}
+
+function mushafSelValue(sel) {
+  const name = MUSHAF_SURAHS[sel.surah - 1];
+  return sel.from === sel.to
+    ? `${name} (${sel.from})`
+    : `${name} (${sel.from}-${sel.to})`;
+}
+
+function mushafUpdateSheet() {
+  const sel = mushafCtx && mushafCtx.sel;
+  const t = document.getElementById("mushaf-sel-text");
+  const c = document.getElementById("mushaf-sel-count");
+  const b = document.getElementById("mushaf-approve");
+  if (!t || !c || !b) return;
+  if (!sel) {
+    t.textContent = "لم يُحدَّد بعد";
+    c.style.display = "none";
+    b.disabled = true;
+    return;
+  }
+  const name = MUSHAF_SURAHS[sel.surah - 1];
+  t.textContent =
+    sel.from === sel.to
+      ? `${name}: الآية ${mushafArNum(sel.from)}`
+      : `${name}: من ${mushafArNum(sel.from)} إلى ${mushafArNum(sel.to)}`;
+  const count = sel.to - sel.from + 1;
+  c.textContent =
+    count === 1
+      ? sel.done
+        ? "آية واحدة"
+        : "اختر آخر آية"
+      : count === 2
+        ? "آيتان"
+        : `${mushafArNum(count)} ${count <= 10 ? "آيات" : "آية"}`;
+  c.style.display = "";
+  b.disabled = false;
+}
+
+window.mushafApprove = function () {
+  if (!mushafCtx || !mushafCtx.sel) return;
+  const card = document.getElementById(`tasmeea-card-${mushafCtx.studentId}`);
+  const input = card
+    ? card.querySelector(`input[name="${mushafCtx.fieldName}"]`)
+    : null;
+  const value = mushafSelValue(mushafCtx.sel);
+  closeMushafPicker();
+  if (!input) return;
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  input.scrollIntoView({ block: "center", behavior: "smooth" });
+  input.style.transition = "background-color .6s";
+  input.style.backgroundColor = "#e3f4e9";
+  setTimeout(() => (input.style.backgroundColor = ""), 1800);
+};
+
+window.mushafToggleBig = function () {
+  const ov = document.getElementById("mushaf-overlay");
+  if (!ov) return;
+  const big = !ov.classList.contains("big");
+  ov.classList.toggle("big", big);
+  try {
+    if (big && ov.requestFullscreen && !document.fullscreenElement)
+      ov.requestFullscreen().catch(() => {});
+    else if (!big && document.fullscreenElement && document.exitFullscreen)
+      document.exitFullscreen().catch(() => {});
+  } catch (e) {}
+};

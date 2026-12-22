@@ -42,7 +42,7 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css?v=2026-12-20-01" />
+    <link rel="stylesheet" href="style.css?v=2026-12-22-01" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
@@ -1095,10 +1095,31 @@
                 <div class="flex-align-gap" style="flex-wrap: wrap">
                   <button
                     class="btn btn-success btn-sm"
-                    onclick="markAllTeachersPresent()"
-                    title="تسجيل حضور جميع المعلمين والمدير اليوم بضغطة واحدة"
+                    onclick="bulkSetTeachersAttendance('present')"
+                    title="تغيير حالة الجميع في اليوم المختار (بعد التأكيد)"
                   >
-                    🟢 تحضير الكل اليوم
+                    🟢 حضور الكل
+                  </button>
+                  <button
+                    class="btn btn-danger btn-sm"
+                    onclick="bulkSetTeachersAttendance('absent')"
+                    title="تغيير حالة الجميع في اليوم المختار (بعد التأكيد)"
+                  >
+                    🔴 غياب الكل
+                  </button>
+                  <button
+                    class="btn btn-primary btn-sm"
+                    onclick="bulkSetTeachersAttendance('excused')"
+                    title="تغيير حالة الجميع في اليوم المختار (بعد التأكيد)"
+                  >
+                    🔵 استئذان الكل
+                  </button>
+                  <button
+                    class="btn btn-outline-brown btn-sm"
+                    onclick="bulkSetTeachersAttendance('')"
+                    title="تغيير حالة الجميع في اليوم المختار (بعد التأكيد)"
+                  >
+                    ⚪ إلغاء التحديد
                   </button>
                   <button
                     class="btn btn-outline-brown btn-sm"
@@ -2273,6 +2294,7 @@
                   <thead>
                     <tr>
                       <th>المعلم</th>
+                      <th>الوظيفة</th>
                       <th>أيام الدوام في الأسبوع</th>
                       <th>المكافأة الأساسية (شهرياً)</th>
                       <th>أيام الدوام في الشهر</th>
@@ -2649,6 +2671,32 @@
               <span id="app-theme-status" class="theme-card-hint"></span>
             </div>
           </div>
+          <div class="card nav-admin-only mb-3" id="staff-roles-card">
+            <div class="card-header">
+              <h3>👥 وظائف الموظفين</h3>
+              <p class="theme-card-hint">
+                تُختار وظيفة كل شخص من نافذة إضافته أو تعديله، وتظهر في المسير.
+                أضف ما تحتاج من وظائف، ولا تُحذف وظيفة مستخدمة لأحد.
+              </p>
+            </div>
+            <div
+              id="staff-roles-list"
+              style="display: flex; flex-wrap: wrap; gap: 6px; padding: 0 1.2rem 0.6rem"
+            ></div>
+            <div class="flex-align-gap" style="flex-wrap: wrap; padding: 0 1.2rem 1rem">
+              <input
+                type="text"
+                id="staff-role-new"
+                class="form-control"
+                maxlength="30"
+                placeholder="وظيفة جديدة..."
+                style="max-width: 220px"
+              />
+              <button type="button" class="btn btn-primary btn-sm" onclick="addStaffRole()">
+                ➕ إضافة وظيفة
+              </button>
+            </div>
+          </div>
           <div class="dashboard-columns">
             <div class="card nav-admin-only" id="admin-org-settings-card">
               <h3 style="color: var(--primary-brown); font-weight: 800">
@@ -2925,6 +2973,7 @@
               <thead>
                 <tr>
                   <th>المعلمة</th>
+                  <th>الوظيفة</th>
                   <th>أيام الدوام في الأسبوع</th>
                   <th>المكافأة الأساسية (شهرياً)</th>
                   <th>أيام الدوام في الشهر</th>
@@ -3721,6 +3770,10 @@
               />
             </div>
             <div class="form-group">
+              <label>الوظيفة</label>
+              <select id="teach-job-role" class="form-control"></select>
+            </div>
+            <div class="form-group">
               <label
                 style="
                   display: flex;
@@ -3800,6 +3853,10 @@
                 class="form-control"
                 required
               />
+            </div>
+            <div class="form-group">
+              <label>الوظيفة</label>
+              <select id="edit-teach-job-role" class="form-control"></select>
             </div>
             <div class="form-group">
               <label style="color: var(--primary-brown); font-weight: 800"
@@ -4724,12 +4781,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js?v=2026-12-20-01"></script>
-    <script src="firebase.js?v=2026-12-20-01"></script>
-    <script src="tasmeea.js?v=2026-12-20-01"></script>
-    <script src="admin.js?v=2026-12-20-01"></script>
-    <script src="reports.js?v=2026-12-20-01"></script>
-    <script src="app.js?v=2026-12-20-01"></script>
-    <script src="pwa-notifications.js?v=2026-12-20-01"></script>
+    <script src="config.js?v=2026-12-22-01"></script>
+    <script src="firebase.js?v=2026-12-22-01"></script>
+    <script src="tasmeea.js?v=2026-12-22-01"></script>
+    <script src="admin.js?v=2026-12-22-01"></script>
+    <script src="reports.js?v=2026-12-22-01"></script>
+    <script src="app.js?v=2026-12-22-01"></script>
+    <script src="pwa-notifications.js?v=2026-12-22-01"></script>
   </body>
 </html>

@@ -1279,6 +1279,7 @@ window.navigateTo = function (targetViewId) {
     console.warn(e);
   }
   renderMobileBottomNav(targetViewId);
+  if (typeof ensureAssistantFab === "function") ensureAssistantFab();
 };
 
 // شريط التنقل السفلي في الجوال (يظهر فقط في هوية «الهدى الجديد»): اختصار لأهم روابط القائمة
@@ -2529,6 +2530,8 @@ function refreshActiveView(viewId) {
     }
     if (viewId === "view-settings" && typeof renderThemePicker === "function")
       renderThemePicker();
+    if (viewId === "view-settings" && typeof renderStaffRolesCard === "function")
+      renderStaffRolesCard();
     if (
       viewId === "view-remote-tasmeea" &&
       typeof renderRemoteTasmeea === "function"
@@ -3073,6 +3076,7 @@ window.updateDataLoadingOverlay = function () {
 
 window.handleLogout = function () {
   window.currentUser = null;
+  if (typeof ensureAssistantFab === "function") ensureAssistantFab();
   // إيقاف استماع شاشة العرض ومؤقتاتها حتى لا تستمر القراءات بعد الخروج
   if (typeof stopScreenLiveSync === "function") stopScreenLiveSync();
   if (typeof stopLiveUpdatesForUser === "function") stopLiveUpdatesForUser();

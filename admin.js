@@ -1805,6 +1805,100 @@ window.switchTeacherSubTab = function (tab) {
   }
 };
 
+// ===== وظائف الموظفين: القائمة في الإعدادات (يضيف عليها المدير)، وتُختار لكل شخص =====
+const DEFAULT_STAFF_ROLES = ["مدير", "إداري", "معلم", "مساعد معلم", "مدرب", "حارس"];
+const DEFAULT_TEACHER_JOB_ROLE = "معلم";
+window.getStaffRoles = function () {
+  const saved = window.appStore?.settings?.staffRoles;
+  const list =
+    Array.isArray(saved) && saved.length ? saved : DEFAULT_STAFF_ROLES;
+  return list.map((r) => String(r || "").trim()).filter(Boolean);
+};
+window.getTeacherJobRole = function (t) {
+  return (t && String(t.jobRole || "").trim()) || DEFAULT_TEACHER_JOB_ROLE;
+};
+function staffRoleOptionsHtml(selected) {
+  const roles = getStaffRoles();
+  const sel = String(selected || "").trim() || DEFAULT_TEACHER_JOB_ROLE;
+  const list = roles.includes(sel) ? roles : [...roles, sel];
+  return list
+    .map(
+      (r) =>
+        `<option value="${escapeHtml(r)}" ${r === sel ? "selected" : ""}>${escapeHtml(r)}</option>`,
+    )
+    .join("");
+}
+window.renderStaffRolesCard = function () {
+  const box = document.getElementById("staff-roles-list");
+  if (!box) return;
+  const used = new Map();
+  (window.appStore?.teachers || []).forEach((t) => {
+    const r = getTeacherJobRole(t);
+    used.set(r, (used.get(r) || 0) + 1);
+  });
+  box.innerHTML = getStaffRoles()
+    .map(
+      (r, i) =>
+        `<span style="display:inline-flex; align-items:center; gap:6px; background:var(--bg-soft-panel, #f6f1e7); border:1px solid var(--border-color, #e0d6c3); border-radius:999px; padding:4px 6px 4px 12px; font-weight:700;">${escapeHtml(r)} <small class="text-muted">(${used.get(r) || 0})</small><button type="button" title="حذف" onclick="removeStaffRole(${i})" style="border:none; background:#f3dede; color:#c62828; border-radius:50%; width:22px; height:22px; cursor:pointer; font-weight:900; line-height:1;">×</button></span>`,
+    )
+    .join("");
+};
+function saveStaffRolesList(list) {
+  if (!window.appStore.settings) window.appStore.settings = {};
+  window.appStore.settings.staffRoles = list;
+  // يُرسل الحقل وحده دمجاً فلا يمس بقية الإعدادات
+  if (typeof saveToCloud === "function")
+    saveToCloud("settings", "main_settings", { staffRoles: list });
+  if (typeof saveLocalStore === "function") saveLocalStore();
+  renderStaffRolesCard();
+}
+window.addStaffRole = function () {
+  if (window.currentUser?.role !== window.ROLES.ADMIN) {
+    alert("⚠️ إدارة الوظائف متاحة للمدير فقط.");
+    return;
+  }
+  const input = document.getElementById("staff-role-new");
+  const name = String(input?.value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, 30);
+  if (!name) {
+    alert("اكتب اسم الوظيفة أولاً.");
+    return;
+  }
+  const roles = getStaffRoles();
+  if (roles.includes(name)) {
+    alert("هذه الوظيفة موجودة.");
+    return;
+  }
+  saveStaffRolesList([...roles, name]);
+  if (input) input.value = "";
+};
+window.removeStaffRole = function (index) {
+  if (window.currentUser?.role !== window.ROLES.ADMIN) {
+    alert("⚠️ إدارة الوظائف متاحة للمدير فقط.");
+    return;
+  }
+  const roles = getStaffRoles();
+  const name = roles[index];
+  if (!name) return;
+  const usedBy = (window.appStore?.teachers || []).filter(
+    (t) => getTeacherJobRole(t) === name,
+  ).length;
+  if (usedBy > 0) {
+    alert(
+      `⚠️ لا يمكن حذف (${name}) لأنها وظيفة (${usedBy}) من الموظفين. غيّر وظيفتهم أولاً.`,
+    );
+    return;
+  }
+  if (roles.length <= 1) {
+    alert("⚠️ لا بد من وظيفة واحدة على الأقل.");
+    return;
+  }
+  if (!confirm(`حذف الوظيفة (${name}) من القائمة؟`)) return;
+  saveStaffRolesList(roles.filter((r, i) => i !== index));
+};
+
 window.renderTeachersTable = function () {
   const tbody = document.getElementById("teachers-table-body");
   if (!tbody) return;
@@ -1845,7 +1939,7 @@ window.renderTeachersTable = function () {
 
     html += `
       <tr>
-        <td style="font-weight: 700;">${escapeHtml(t.name)} ${financeBadge}</td>
+        <td style="font-weight: 700;">${escapeHtml(t.name)} ${financeBadge} <span class="badge" style="background:#eef3f6; color:#37515f; font-size:0.72rem; font-weight:700;">${escapeHtml(getTeacherJobRole(t))}</span></td>
         <td>${escapeHtml(t.phone) || "—"}</td>
         <td><span style="font-weight: 600; color: var(--text-dark);">${escapeHtml(circleNamesStr)}</span></td>
         <td dir="ltr" class="text-muted" style="text-align: right;">${formatHijriInText(t.lastLogin) || "لم يدخل بعد"}</td>
@@ -1872,6 +1966,8 @@ window.openModalAddTeacher = function () {
   if (nameEl) nameEl.value = "";
   if (phoneEl) phoneEl.value = "";
   if (finCb) finCb.checked = false;
+  const roleSel = document.getElementById("teach-job-role");
+  if (roleSel) roleSel.innerHTML = staffRoleOptionsHtml(DEFAULT_TEACHER_JOB_ROLE);
 
   const container = document.getElementById(
     "teacher-circles-checkbox-container",
@@ -1922,6 +2018,9 @@ window.handleAddTeacher = function (e) {
     name: name,
     phone: phone,
     isFinance: isFinance,
+    jobRole:
+      (document.getElementById("teach-job-role")?.value || "").trim() ||
+      DEFAULT_TEACHER_JOB_ROLE,
     status: "active",
     lastLogin: "لم يدخل بعد",
     createdAt: Date.now(),
@@ -1996,6 +2095,8 @@ window.openModalEditTeacher = function (teacherId) {
 
   const finCb = document.getElementById("edit-teach-is-finance");
   if (finCb) finCb.checked = Boolean(teacher.isFinance);
+  const editRoleSel = document.getElementById("edit-teach-job-role");
+  if (editRoleSel) editRoleSel.innerHTML = staffRoleOptionsHtml(getTeacherJobRole(teacher));
 
   const container = document.getElementById(
     "edit-teacher-circles-checkbox-container",
@@ -2058,6 +2159,10 @@ window.handleSaveTeacherEdit = function (e) {
   teacher.name = name;
   teacher.phone = phone;
   teacher.isFinance = isFinance;
+  const jobRoleVal = (
+    document.getElementById("edit-teach-job-role")?.value || ""
+  ).trim();
+  if (jobRoleVal) teacher.jobRole = jobRoleVal;
 
   let userRec = (window.appStore?.users || []).find(
     (u) =>
@@ -2244,7 +2349,7 @@ window.renderTeachersAttendanceTable = function () {
     html += `
       <tr style="${t.isDirector ? "background: #fdfbf7;" : ""}">
         <td style="text-align: center;">${idx + 1}</td>
-        <td style="font-weight: 800; color: ${t.isDirector ? "var(--primary-brown)" : "inherit"};">${t.name}</td>
+        <td style="font-weight: 800; color: ${t.isDirector ? "var(--primary-brown)" : "inherit"};">${escapeHtml(t.name)}${t.status === "suspended" ? ' <span class="badge" style="background:#9e9e9e; color:#fff; font-size:0.7rem;">موقوف</span>' : ""}</td>
         <td><span style="font-weight: 600; color: var(--text-dark);">${circleNames}</span></td>
         <td>${record.time ? `🕒 ${record.time}` : '<span class="text-muted">لم يُرصد بعد</span>'}</td>
         <td>
@@ -2254,7 +2359,7 @@ window.renderTeachersAttendanceTable = function () {
             <option value="absent" ${record.status === "absent" ? "selected" : ""}>🔴 غائب</option>
             <option value="late" ${record.status === "late" ? "selected" : ""}>🟡 متأخر</option>
             <option value="excused" ${record.status === "excused" ? "selected" : ""}>🔵 مستأذن</option>
-          </select>
+          </select>${teacherAttendanceExtraNoteHtml(t.id, dateVal, record.status)}
         </td>
         <td>
           <input type="text" class="form-control" placeholder="ملاحظة إدارية..." value="${escapeHtml(record.notes)}" onchange="updateTeacherAttendanceNotes('${t.id}', this.value)">
@@ -2338,6 +2443,143 @@ window.updateTeacherAttendanceNotes = function (teacherId, notesVal) {
   if (typeof saveToCloud === "function")
     saveToCloud("teacherAttendance", record.id, record);
   if (typeof saveLocalStore === "function") saveLocalStore();
+};
+
+// تنبيه تحت حالة الحضور: هل هذا اليوم زائد على أيام دوام الشخص في أسبوعه (فلا يُدفع إلا باعتماده في المسير)
+function teacherAttendanceExtraNoteHtml(teacherId, dateVal, status) {
+  if (status !== "present" && status !== "late") return "";
+  const month = String(dateVal || "").slice(0, 7);
+  if (!isPayrollV2Month(month)) return "";
+  try {
+    const row = computePayrollRowV2(
+      teacherId,
+      month,
+      getPayrollRecord(teacherId, month),
+    );
+    const canOpen = isFinanceAdminUser();
+    const open = canOpen
+      ? ` role="button" style="cursor:pointer; text-decoration:underline; font-size:0.74rem; font-weight:700; margin-top:3px; color:#6a1b9a;" onclick="openPayrollExtraDays('local', '${escapeHtml(String(teacherId))}', '${month}')"`
+      : ' style="font-size:0.74rem; font-weight:700; margin-top:3px; color:#6a1b9a;"';
+    if (row.extraPendingDates.includes(dateVal))
+      return `<div${open} title="هذا اليوم زائد على أيام دوامه في الأسبوع">➕ يوم إضافي: بانتظار الاعتماد في المسير</div>`;
+    if (row.extraApprovedDates.includes(dateVal))
+      return `<div${open}>✅ يوم إضافي معتمد في المسير</div>`;
+    if (row.extraRejectedDates.includes(dateVal))
+      return `<div${open}>✖️ يوم إضافي غير معتمد في المسير</div>`;
+  } catch (e) {}
+  return "";
+}
+
+// أزرار التحضير الجماعي: حضور الكل، غياب الكل، استئذان الكل، إلغاء التحديد. تُغيّر حالة كل
+// المعلمين والمدير (غير الموقوفين) في اليوم المختار بعد التأكيد، بما فيها الحالات المسجلة سابقاً.
+// يُرسل لكل سجل حالته ووقته فقط دمجاً، فتبقى ملاحظاته كما هي
+window.bulkSetTeachersAttendance = async function (status) {
+  if (window.currentUser?.role !== window.ROLES.ADMIN) {
+    alert("⚠️ هذه الأزرار متاحة للمدير فقط.");
+    return;
+  }
+  const labels = {
+    present: "🟢 حاضر",
+    absent: "🔴 غائب",
+    excused: "🔵 مستأذن",
+    "": "— لم يحدد —",
+  };
+  if (!Object.prototype.hasOwnProperty.call(labels, status)) return;
+  const dateVal =
+    document.getElementById("teacher-attendance-date-select")?.value ||
+    new Date().toISOString().split("T")[0];
+  const nowTime = new Date().toLocaleTimeString("ar-SA", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const allTeachers = window.appStore?.teachers || [];
+  const teachers = allTeachers.filter((t) => t.status !== "suspended");
+  const suspendedCount = allTeachers.length - teachers.length;
+  const people = [{ id: "admin_main" }, ...teachers];
+  const dayLabel =
+    typeof formatHijriDate === "function" ? formatHijriDate(dateVal) : dateVal;
+  const note =
+    status === "present" && isPayrollV2Month(dateVal.slice(0, 7))
+      ? "\n\nملاحظة: من يتجاوز بهذا اليوم أيام دوامه في الأسبوع يُحسب له يوماً إضافياً لا يُدفع إلا باعتمادك في المسير."
+      : "";
+  if (
+    !confirm(
+      `تغيير حالة الجميع (${people.length}) في يوم (${dayLabel}) إلى (${labels[status]})؟\nأي حالة مسجّلة سابقاً لهم في هذا اليوم ستُستبدل.` +
+        (suspendedCount ? `\n(${suspendedCount}) موقوفون لا تتغير حالتهم.` : "") +
+        note,
+    )
+  )
+    return;
+
+  // حالات هذا اليوم من الخادم أولاً (قد يكون سجّلها أحدهم بنفسه من جهاز آخر)، ليبقى وقت حضوره
+  try {
+    if (typeof dbFirestore === "undefined" || !dbFirestore)
+      throw new Error("offline");
+    const snap = await Promise.race([
+      dbFirestore
+        .collection("teacherAttendance")
+        .where("date", "==", dateVal)
+        .get(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 10000)),
+    ]);
+    mergeCloudItemsIntoLocal(
+      "teacherAttendance",
+      snap.docs.map(cloudDocToLocalItem),
+      null,
+    );
+  } catch (e) {
+    alert(
+      "📶 تعذّر التأكد من حالات هذا اليوم في الخادم الآن، فلم يُغيَّر شيء. تأكد من الإنترنت ثم أعد المحاولة.",
+    );
+    return;
+  }
+
+  if (!window.appStore.teacherAttendance)
+    window.appStore.teacherAttendance = [];
+  let changed = 0;
+  people.forEach((t) => {
+    const recordId = `t_att_${t.id}_${dateVal}`;
+    const record = window.appStore.teacherAttendance.find(
+      (a) => a.id === recordId,
+    );
+    const prevStatus = (record && record.status) || "";
+    if (prevStatus === status) return;
+    // الحاضر يبقى وقت حضوره إن كان مسجلاً، وغيره بلا وقت
+    const keepTime =
+      status === "present" &&
+      record &&
+      record.time &&
+      (prevStatus === "present" || prevStatus === "late");
+    const time = status === "present" ? (keepTime ? record.time : nowTime) : "";
+    const patch = {
+      id: recordId,
+      teacherId: t.id,
+      date: dateVal,
+      time,
+      status,
+      updatedBy: "admin",
+    };
+    if (record) Object.assign(record, patch);
+    else
+      window.appStore.teacherAttendance.push({
+        ...patch,
+        notes: "تحديد جماعي من الإدارة",
+        createdAt: Date.now(),
+      });
+    if (!record) patch.notes = "تحديد جماعي من الإدارة";
+    if (typeof saveToCloud === "function")
+      saveToCloud("teacherAttendance", recordId, patch);
+    changed++;
+  });
+
+  if (typeof saveLocalStore === "function") saveLocalStore();
+  renderTeachersAttendanceTable();
+  alert(
+    `✅ تم تغيير حالة (${changed}) إلى (${labels[status]}).` +
+      (people.length - changed
+        ? `\nو(${people.length - changed}) حالتهم كذلك أصلاً.`
+        : ""),
+  );
 };
 
 window.markAllTeachersPresent = async function () {
@@ -5441,7 +5683,7 @@ window.handleSaveOrgSettings = function (e) {
     logoLogin: "logo_transparent_2.png",
   };
 
-  window.appStore.settings = newSettings;
+  window.appStore.settings = { ...(window.appStore.settings || {}), ...newSettings };
   if (typeof saveToCloud === "function") {
     saveToCloud("settings", "main_settings", newSettings);
   }
@@ -6218,6 +6460,53 @@ function getPayrollWorkDays(teacherId, month, payrollList) {
   return r.fiveDays ? 5 : 4;
 }
 
+// اليوم المحدد لمن يداوم يوماً واحداً في الأسبوع (0 الأحد ... 6 السبت)، من سجل أيام الدوام نفسه
+// (آخر شهر حُدِّدت فيه حتى هذا الشهر). إن لم يُحدَّد يوم يُحسب أول يوم يحضره في الأسبوع كالسابق
+const PAYROLL_WEEKDAY_NAMES = [
+  "الأحد",
+  "الإثنين",
+  "الثلاثاء",
+  "الأربعاء",
+  "الخميس",
+  "الجمعة",
+  "السبت",
+];
+function getPayrollWorkDay(teacherId, month, payrollList) {
+  const recs = (payrollList || window.appStore.payroll || []).filter(
+    (p) =>
+      p &&
+      p.teacherId === teacherId &&
+      String(p.month || "") <= month &&
+      (payrollHasNum(p.workDays) || typeof p.fiveDays === "boolean"),
+  );
+  if (recs.length === 0) return null;
+  recs.sort((a, b) => String(b.month).localeCompare(String(a.month)));
+  const r = recs[0];
+  if (!payrollHasNum(r.workDays) || Math.round(parseFloat(r.workDays)) !== 1)
+    return null;
+  if (!payrollHasNum(r.workDay)) return null;
+  const d = Math.round(parseFloat(r.workDay));
+  return d >= 0 && d <= 6 ? d : null;
+}
+
+function payrollWorkDaySelectHtml(selected, attrs) {
+  let opts = `<option value="" ${selected === null || selected === undefined ? "selected" : ""}>أي يوم</option>`;
+  PAYROLL_WEEKDAY_NAMES.forEach((n, i) => {
+    opts += `<option value="${i}" ${i === selected ? "selected" : ""}>${n}</option>`;
+  });
+  return `<select class="form-control" title="اليوم الذي يداوم فيه" style="width:auto; min-width:92px; display:inline-block; font-weight:700; margin-inline-start:4px;" ${attrs}>${opts}</select>`;
+}
+
+function payrollDaysLabelOf(row) {
+  if (!row.v2) return row.fiveDays ? "5 أيام" : "4 أيام";
+  return (
+    payrollWorkDaysLabel(row.workDaysPerWeek) +
+    (row.workDay !== null && row.workDay !== undefined
+      ? ` (${PAYROLL_WEEKDAY_NAMES[row.workDay]})`
+      : "")
+  );
+}
+
 function payrollWorkDaysLabel(n) {
   if (n === 1) return "يوم واحد";
   if (n === 2) return "يومان";
@@ -6227,6 +6516,8 @@ function payrollWorkDaysLabel(n) {
 function computePayrollRowV2(teacherId, month, rec, attendanceList, payrollList) {
   rec = rec || {};
   const perWeek = getPayrollWorkDays(teacherId, month, payrollList);
+  const fixedDay =
+    perWeek === 1 ? getPayrollWorkDay(teacherId, month, payrollList) : null;
   const dates = payrollMonthDates(month);
   const monthStart = dates[0];
   const monthEnd = dates[dates.length - 1];
@@ -6271,7 +6562,8 @@ function computePayrollRowV2(teacherId, month, rec, attendanceList, payrollList)
     if (st === "present" || st === "late") {
       weekCount++;
       if (ds < monthStart) continue;
-      if (weekCount <= perWeek) present++;
+      if (fixedDay !== null ? d.getDay() === fixedDay : weekCount <= perWeek)
+        present++;
       else if (approvals[ds] === true) extraApprovedDates.push(ds);
       else if (approvals[ds] === false) extraRejectedDates.push(ds);
       else extraPendingDates.push(ds);
@@ -6280,10 +6572,19 @@ function computePayrollRowV2(teacherId, month, rec, attendanceList, payrollList)
     }
   }
 
-  const workdays = Math.round((perWeek * dates.length) / 7);
+  // من له يوم محدد: أيام دوام الشهر عدد ذلك اليوم فيه، وإلا نسبة أيامه من أيام الشهر
+  const dowOf = (ds) => new Date(ds + "T00:00:00").getDay();
+  const workdays =
+    fixedDay !== null
+      ? dates.filter((ds) => dowOf(ds) === fixedDay).length
+      : Math.round((perWeek * dates.length) / 7);
   const elapsed = dates.filter((ds) => ds <= todayStr).length;
   const expectedToDate =
-    elapsed >= dates.length ? workdays : Math.round((perWeek * elapsed) / 7);
+    fixedDay !== null
+      ? dates.filter((ds) => ds <= todayStr && dowOf(ds) === fixedDay).length
+      : elapsed >= dates.length
+        ? workdays
+        : Math.round((perWeek * elapsed) / 7);
   const absent = Math.max(0, expectedToDate - present - excused);
 
   const base = getPayrollBaseSalary(teacherId, month, rec, payrollList);
@@ -6295,6 +6596,7 @@ function computePayrollRowV2(teacherId, month, rec, attendanceList, payrollList)
   return {
     v2: true,
     workDaysPerWeek: perWeek,
+    workDay: fixedDay,
     fiveDays: perWeek === 5,
     workdays,
     present,
@@ -6421,17 +6723,14 @@ window.renderPayrollTable = function () {
       const canEditBase = isAdmin;
       // المعلم المالي يعدّل الزيادة والخصم لكل الصفوف بما فيها صفه (بقرار الإدارة)
       const canEditBonus = isAdmin || isFinTeacher;
-      const daysLabel = row.v2
-        ? payrollWorkDaysLabel(row.workDaysPerWeek)
-        : row.fiveDays
-          ? "5 أيام"
-          : "4 أيام";
+      const daysLabel = payrollDaysLabelOf(row);
 
       return `
       <tr style="${t.isDirector ? "background: #fdfbf7;" : ""}">
         <td style="font-weight:800; text-align:right; color:${t.isDirector ? "var(--primary-brown)" : "inherit"};">
           ${escapeHtml(t.name)}
         </td>
+        <td style="white-space:nowrap;">${t.isDirector ? "مدير" : escapeHtml(getTeacherJobRole(t))}</td>
         <td style="text-align:center; white-space:nowrap;">${
           !isAdmin
             ? daysLabel
@@ -6439,7 +6738,13 @@ window.renderPayrollTable = function () {
               ? payrollWorkDaysSelectHtml(
                   row.workDaysPerWeek,
                   `onchange="savePayrollField('${t.id}', '${month}', 'workDays', this.value)"`,
-                )
+                ) +
+                (row.workDaysPerWeek === 1
+                  ? payrollWorkDaySelectHtml(
+                      row.workDay,
+                      `onchange="savePayrollField('${t.id}', '${month}', 'workDay', this.value)"`,
+                    )
+                  : "")
               : `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700;"><input type="checkbox" style="width:18px; height:18px; cursor:pointer;" ${row.fiveDays ? "checked" : ""} onchange="savePayrollField('${t.id}', '${month}', 'fiveDays', this.checked)"><span>${daysLabel}</span></label>`
         }</td>
         <td>${
@@ -6478,11 +6783,16 @@ window.savePayrollField = function (teacherId, month, field, value) {
   const isAdmin = isFinanceAdminUser();
   const isFinTeacher = isFinanceTeacherUser();
   if (
-    !["fiveDays", "workDays", "baseSalary", "bonus", "deduction"].includes(field)
+    !["fiveDays", "workDays", "workDay", "baseSalary", "bonus", "deduction"].includes(
+      field,
+    )
   )
     return;
 
-  if ((field === "fiveDays" || field === "workDays") && !isAdmin) {
+  if (
+    (field === "fiveDays" || field === "workDays" || field === "workDay") &&
+    !isAdmin
+  ) {
     alert("⚠️ تحديد أيام الدوام متاح للمدير فقط.");
     renderPayrollTable();
     return;
@@ -6513,9 +6823,13 @@ window.savePayrollField = function (teacherId, month, field, value) {
       ? value === true || value === "true"
       : field === "workDays"
         ? Math.min(7, Math.max(1, parseInt(value, 10) || 4))
-        : field === "deduction" || field === "baseSalary"
-          ? Math.max(0, parseFloat(value) || 0)
-          : parseFloat(value) || 0;
+        : field === "workDay"
+          ? value === "" || value === null || value === undefined
+            ? null
+            : Math.min(6, Math.max(0, parseInt(value, 10) || 0))
+          : field === "deduction" || field === "baseSalary"
+            ? Math.max(0, parseFloat(value) || 0)
+            : parseFloat(value) || 0;
   rec.updatedBy = window.currentUser?.name || "";
   rec.updatedAt = Date.now();
 
@@ -6530,6 +6844,11 @@ window.savePayrollField = function (teacherId, month, field, value) {
   if (field === "baseSalary") {
     rec.baseSalarySet = true;
     patch.baseSalarySet = true;
+  }
+  // اليوم المحدد يُحفظ مع "يوم واحد" في سجل الشهر نفسه، فيُنقل معه للأشهر التالية
+  if (field === "workDay") {
+    rec.workDays = 1;
+    patch.workDays = 1;
   }
   if (typeof saveToCloud === "function") saveToCloud("payroll", id, patch);
   if (typeof saveLocalStore === "function") saveLocalStore();
@@ -6821,7 +7140,7 @@ window.loadWomenPayroll = async function (forceRefresh = false) {
   let data = forceRefresh ? null : womenPayrollCache[month];
   if (!data) {
     tbody.innerHTML =
-      '<tr><td colspan="12" class="text-center text-muted p-3">⏳ جاري تحميل مسير النساء...</td></tr>';
+      '<tr><td colspan="13" class="text-center text-muted p-3">⏳ جاري تحميل مسير النساء...</td></tr>';
     setStatus("");
     try {
       const db = getWomenPayrollDb();
@@ -6857,7 +7176,7 @@ window.loadWomenPayroll = async function (forceRefresh = false) {
       console.warn("تعذر تحميل مسير النساء:", e);
       if (seq !== womenPayrollLoadSeq) return;
       tbody.innerHTML =
-        '<tr><td colspan="12" class="text-center p-3" style="color:#c62828; font-weight:700;">⚠️ تعذر تحميل مسير النساء. تأكد من الاتصال بالإنترنت ثم اضغط "تحديث".</td></tr>';
+        '<tr><td colspan="13" class="text-center p-3" style="color:#c62828; font-weight:700;">⚠️ تعذر تحميل مسير النساء. تأكد من الاتصال بالإنترنت ثم اضغط "تحديث".</td></tr>';
       return;
     }
   }
@@ -6893,14 +7212,11 @@ function renderWomenPayrollRows(month, data) {
             data.payroll,
           );
           const tid = escapeHtml(String(t.id));
-          const daysLabel = row.v2
-            ? payrollWorkDaysLabel(row.workDaysPerWeek)
-            : row.fiveDays
-              ? "5 أيام"
-              : "4 أيام";
+          const daysLabel = payrollDaysLabelOf(row);
           return `
       <tr style="${t.isDirector ? "background: #fdfbf7;" : ""}">
         <td style="font-weight:${t.isDirector ? 800 : 700}; text-align:right; color:${t.isDirector ? "var(--primary-brown)" : "inherit"};">${escapeHtml(t.name || "")}</td>
+        <td style="white-space:nowrap;">${t.isDirector ? "مديرة" : escapeHtml(String(t.jobRole || "").trim() || "معلمة")}</td>
         <td style="text-align:center; white-space:nowrap;">${
           !isAdmin
             ? daysLabel
@@ -6908,7 +7224,13 @@ function renderWomenPayrollRows(month, data) {
               ? payrollWorkDaysSelectHtml(
                   row.workDaysPerWeek,
                   `data-tid="${tid}" data-field="workDays" onchange="saveWomenPayrollField(this)"`,
-                )
+                ) +
+                (row.workDaysPerWeek === 1
+                  ? payrollWorkDaySelectHtml(
+                      row.workDay,
+                      `data-tid="${tid}" data-field="workDay" onchange="saveWomenPayrollField(this)"`,
+                    )
+                  : "")
               : `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700;"><input type="checkbox" style="width:18px; height:18px; cursor:pointer;" ${row.fiveDays ? "checked" : ""} data-tid="${tid}" data-field="fiveDays" onchange="saveWomenPayrollField(this)"><span>${daysLabel}</span></label>`
         }</td>
         <td>${
@@ -6940,7 +7262,7 @@ function renderWomenPayrollRows(month, data) {
       </tr>`;
         })
         .join("")
-    : '<tr><td colspan="12" class="text-center text-muted p-3">لا توجد معلمات في برنامج النساء.</td></tr>';
+    : '<tr><td colspan="13" class="text-center text-muted p-3">لا توجد معلمات في برنامج النساء.</td></tr>';
 
   const at = new Date(data.loadedAt);
   if (statusEl)
@@ -6957,16 +7279,24 @@ window.saveWomenPayrollField = async function (el) {
   const month = document.getElementById("women-payroll-month")?.value || "";
   if (
     !teacherId ||
-    !["fiveDays", "workDays", "baseSalary", "bonus", "deduction"].includes(
-      field,
-    ) ||
+    ![
+      "fiveDays",
+      "workDays",
+      "workDay",
+      "baseSalary",
+      "bonus",
+      "deduction",
+    ].includes(field) ||
     !/^\d{4}-\d{2}$/.test(month)
   )
     return;
   const data = womenPayrollCache[month];
   const rerender = () => renderWomenPayrollRows(month, data);
   if (
-    (field === "fiveDays" || field === "workDays" || field === "baseSalary") &&
+    (field === "fiveDays" ||
+      field === "workDays" ||
+      field === "workDay" ||
+      field === "baseSalary") &&
     !isFinanceAdminUser()
   ) {
     alert(
@@ -6983,10 +7313,16 @@ window.saveWomenPayrollField = async function (el) {
       ? el.checked === true
       : field === "workDays"
         ? Math.min(7, Math.max(1, parseInt(el.value, 10) || 4))
-        : field === "baseSalary" || field === "deduction"
-          ? Math.max(0, num || 0)
-          : num || 0;
+        : field === "workDay"
+          ? el.value === ""
+            ? null
+            : Math.min(6, Math.max(0, parseInt(el.value, 10) || 0))
+          : field === "baseSalary" || field === "deduction"
+            ? Math.max(0, num || 0)
+            : num || 0;
   const fields = { [field]: value };
+  // اليوم المحدد يُحفظ مع "يوم واحد" في سجل الشهر نفسه، فيُنقل معه للأشهر التالية
+  if (field === "workDay") fields.workDays = 1;
   // المكافأة المُدخلة صراحة (ولو صفراً) تثبت لشهرها وتُنقل لما بعده
   if (field === "baseSalary") fields.baseSalarySet = true;
   el.disabled = true;
@@ -8076,4 +8412,577 @@ window.remoteOpenTasmeea = function (circleId, sid) {
       .getElementById(`tasmeea-card-${sid}`)
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, 150);
+};
+
+// ==========================================================================
+// المساعد (للمدير فقط): زر ثابت في جانب الشاشة يفتح نافذة صغيرة يسأل فيها المدير عن أي شيء في
+// البرنامج، فيجيبه من دليل مكتوب داخل البرنامج ويأخذه للصفحة المطلوبة، ويجيبه عن أرقام اليوم من
+// بيانات الجهاز نفسها. لا يتصل بأي خدمة خارجية، ولا يكتب أي شيء في قاعدة البيانات
+// ==========================================================================
+const ASSISTANT_GO = {
+  dash: ["لوحة النظام", () => navigateTo("view-dashboard")],
+  circles: [
+    "الحلقات",
+    () => {
+      navigateTo("view-circles");
+      switchComplexSection("circles");
+    },
+  ],
+  teachers: [
+    "قائمة المعلمين",
+    () => {
+      navigateTo("view-circles");
+      switchComplexSection("teachers");
+      switchTeacherSubTab("list");
+    },
+  ],
+  tatt: [
+    "تحضير المعلمين",
+    () => {
+      navigateTo("view-circles");
+      switchComplexSection("teachers");
+      switchTeacherSubTab("attendance");
+    },
+  ],
+  students: [
+    "الطلاب",
+    () => {
+      navigateTo("view-circles");
+      switchComplexSection("students");
+      switchStudentSubTab("active");
+    },
+  ],
+  pending: [
+    "طلبات التسجيل",
+    () => {
+      navigateTo("view-circles");
+      switchComplexSection("students");
+      switchStudentSubTab("pending");
+    },
+  ],
+  att: ["التحضير", () => navigateTo("view-attendance")],
+  tasmeea: ["التسميع", () => navigateTo("view-tasmeea")],
+  kashf: ["كشف المرحليات", () => navigateTo("view-tasmeea-kashf")],
+  accounts: ["إدارة الحسابات", () => navigateTo("view-accounts")],
+  screen: ["التميز الأسبوعي", () => navigateTo("view-screen")],
+  tests: ["الاختبارات", () => navigateTo("view-tests")],
+  reports: ["التقارير", () => navigateTo("view-reports")],
+  finance: [
+    "التقارير المالية",
+    () => {
+      navigateTo("view-finance");
+      switchFinanceSubTab("reports");
+    },
+  ],
+  payroll: [
+    "مسير الرواتب",
+    () => {
+      navigateTo("view-finance");
+      switchFinanceSubTab("payroll");
+    },
+  ],
+  notif: ["الإشعارات والرسائل", () => navigateTo("view-notifications")],
+  settings: ["الإعدادات", () => navigateTo("view-settings")],
+  remote: ["التسميع عن بعد", () => navigateTo("view-remote-tasmeea")],
+};
+
+// k: كلمات البحث، a: الجواب، go: الصفحة
+const ASSISTANT_KB = [
+  {
+    t: "إضافة طالب",
+    k: "اضافه اضيف تسجيل سجل طالب طلاب جديد",
+    a: "من «إدارة المَجْمَع» ← «الطلاب» ← زر «➕ إضافة طالب».\nوللإضافة دفعة واحدة: «📥 استيراد طلاب من Excel».\nويستطيع ولي الأمر تسجيل ابنه بنفسه من زر «📝 رابط تسجيل طالب جديد» في صفحة الدخول، ثم تقبله أنت من «طلبات التسجيل الجديدة».",
+    go: "students",
+  },
+  {
+    t: "قبول طلبات التسجيل",
+    k: "قبول طلبات طلب التحاق تسجيل جديده انتظار معلقه",
+    a: "من «إدارة المَجْمَع» ← «الطلاب» ← «📥 طلبات التسجيل الجديدة». الرقم بجانبها عدد الطلبات المنتظرة.",
+    go: "pending",
+  },
+  {
+    t: "نقل طالب لحلقة أخرى",
+    k: "نقل انقل تحويل حلقه اخري طالب تغيير",
+    a: "من «إدارة المَجْمَع» ← «الطلاب»: حدّد الطلاب ثم اختر «🔄 نقل لحلقة أخرى» (تتغير حلقته)، أو «➕ إضافة لحلقة (يبقى في حلقته)» ليكون في حلقتين.",
+    go: "students",
+  },
+  {
+    t: "إضافة حلقة",
+    k: "اضافه حلقه حلقات جديده انشاء",
+    a: "من «إدارة المَجْمَع» ← «الحلقات» ← «➕ إضافة حلقة جديدة»، واختر معلمها.",
+    go: "circles",
+  },
+  {
+    t: "استثناء حلقة من التميز",
+    k: "استثناء استثني حلقه تميز مستثناه عبدالله المهدي",
+    a: "من «إدارة المَجْمَع» ← «الحلقات» ← زر تعديل الحلقة ← ضع علامة على «مستثناة من التميز» ثم احفظ. بعدها لا يُحسب لطلابها أي تميز ولا يظهرون في شاشة التميز.",
+    go: "circles",
+  },
+  {
+    t: "إضافة معلم أو موظف",
+    k: "اضافه معلم موظف اداري حارس مدرب مساعد جديد",
+    a: "من «إدارة المَجْمَع» ← «المعلمون» ← «➕ إضافة معلم»: الاسم والجوال والوظيفة والحلقات. يُنشأ له حساب دخول تلقائياً: اسم المستخدم رقم جواله، وكلمة المرور 1234.",
+    go: "teachers",
+  },
+  {
+    t: "الوظائف",
+    k: "وظيفه وظائف مسمي وظيفي اضافه حذف",
+    a: "قائمة الوظائف في «الإعدادات» ← «👥 وظائف الموظفين»: تضيف منها وظيفة جديدة أو تحذف غير المستخدمة. وتختار وظيفة كل شخص من نافذة تعديله، وتظهر في المسير.",
+    go: "settings",
+  },
+  {
+    t: "كلمة مرور معلم",
+    k: "كلمه مرور سر رقم سري معلم نسي تغيير",
+    a: "من «إدارة المَجْمَع» ← «المعلمون» ← زر تعديل المعلم ← خانة «🔑 الرقم السري للمعلم».\nوكلمات مرور الطلاب من «إدارة الحسابات».",
+    go: "teachers",
+  },
+  {
+    t: "تحضير المعلمين",
+    k: "تحضير حضور غياب استئذان معلم معلمين موظفين حضور الكل",
+    a: "من «إدارة المَجْمَع» ← «المعلمون» ← «📋 متابعة تحضير المعلمين اليومي»: اختر التاريخ، ثم حالة كل شخص، أو أحد الأزرار: «حضور الكل»، «غياب الكل»، «استئذان الكل»، «إلغاء التحديد» (تُغيّر حالة الجميع بعد التأكيد).",
+    go: "tatt",
+  },
+  {
+    t: "الأيام الإضافية والجمعة",
+    k: "يوم ايام اضافي اضافيه جمعه سبت اعتماد زياده لم يحسب يضيف",
+    a: "من ديسمبر 2026: لكل شخص عدد أيام دوام في الأسبوع. ما يحضره زيادة على عدده في الأسبوع (كالجمعة لمن أكمل أيامه) يُسجَّل حضوراً، لكنه لا يُدفع إلا إذا اعتمدته.\nتعتمده من «مسير الرواتب» ← زر «للاعتماد» في خانة «الأيام الإضافية»، أو بالضغط على عبارة «يوم إضافي» تحت حالته في تحضير المعلمين.",
+    go: "payroll",
+  },
+  {
+    t: "مسير الرواتب",
+    k: "مسير رواتب راتب مكافاه اساسيه خصم زياده مستحق",
+    a: "من «التقارير المالية» ← «🧾 مسير الرواتب»:\n• أيام الدوام في الأسبوع من 1 إلى 7 (ومن يداوم يوماً واحداً تختار يومه).\n• المكافأة الأساسية تكتبها مرة وتنتقل للأشهر التالية.\n• المستحق = اليومي × (أيام الحضور + الأيام الإضافية المعتمدة) + الزيادة − الخصم.\n• الغياب والاستئذان لا يُدفع لهما.",
+    go: "payroll",
+  },
+  {
+    t: "يوم دوام واحد",
+    k: "يوم واحد محدد اسبوع اختيار اليوم",
+    a: "في «مسير الرواتب» اختر «يوم واحد» في أيام الدوام، فتظهر بجانبها قائمة اليوم (الأحد... السبت). يُحسب حضوره في ذلك اليوم فقط، وأي يوم غيره يحتاج اعتمادك.",
+    go: "payroll",
+  },
+  {
+    t: "مسير النساء",
+    k: "مسير نساء معلمات دار مديره",
+    a: "من «مسير الرواتب» ← زر «👩 مسير النساء»: تعدّل فيه مثل مسير الرجال، ويُحفظ مباشرة في برنامج النساء، والمديرة هناك تعدّله أيضاً.",
+    go: "payroll",
+  },
+  {
+    t: "تحضير الطلاب",
+    k: "تحضير حضور غياب طلاب طالب الكل غائب",
+    a: "من صفحة «التحضير»: اختر الحلقة والتاريخ ثم حالة كل طالب، وفيها زر «الكل غائب». ويحضّر المعلم طلابه أيضاً من صفحة «التسميع».",
+    go: "att",
+  },
+  {
+    t: "التسميع",
+    k: "تسميع رصد درس حفظ مراجعه تلاوه مقرر اعتماد",
+    a: "من «التسميع»: اختر الحلقة، ثم افتح بطاقة الطالب: لكل قسم (الدرس الجديد، المراجعة، التلاوة) مقرر اليوم والتقدير ومقرر الغد، ثم زر الاعتماد.",
+    go: "tasmeea",
+  },
+  {
+    t: "المصحف (تجريبي)",
+    k: "مصحف ايات ايه سوره تحديد قران",
+    a: "في «التسميع» تحت كل «مقرر اليوم» زر «📖 من المصحف» (لك فقط حالياً): اضغط أول آية ثم آخر آية، ثم «اعتماد في الخانة»، وبعدها زر الاعتماد المعتاد. و«تكبير للطالب» يعرض الصفحة كبيرة.",
+    go: "tasmeea",
+  },
+  {
+    t: "كشف المرحليات",
+    k: "كشف مرحليات مرحليه مرحله",
+    a: "من صفحة «كشف المرحليات».",
+    go: "kashf",
+  },
+  {
+    t: "الاختبارات",
+    k: "اختبار اختبارات درجه درجات امتحان",
+    a: "من «الاختبارات» ← «إضافة اختبار»، ومنها الطباعة والتصدير.",
+    go: "tests",
+  },
+  {
+    t: "التميز الأسبوعي",
+    k: "تميز متميز متميزين اسبوعي شاشه عرض كاس كؤوس ترتيب",
+    a: "من «التميز الأسبوعي»: يُحسب التميز تلقائياً ويُعرض في شاشة العرض. و«🔄 إعادة الضبط التلقائي» يعيد ترتيب الطلاب.",
+    go: "screen",
+  },
+  {
+    t: "التقارير",
+    k: "تقرير تقارير طباعه شامل انجاز",
+    a: "من «التقارير»: إنجاز الحلقة اليومي، تقرير الطالب، بداية ونهاية المقرر، التقرير الشامل، التميز الأسبوعي، كشف المرحليات، الاختبارات، والتقرير المالي.",
+    go: "reports",
+  },
+  {
+    t: "الإيرادات والمصروفات",
+    k: "مالي ماليه ايرادات مصروفات مصروف دخل",
+    a: "من «التقارير المالية» ← «التقارير المالية» (الإيرادات والمصروفات).",
+    go: "finance",
+  },
+  {
+    t: "الرسائل والإشعارات",
+    k: "رساله رسائل اشعار اشعارات ارسال تنبيه",
+    a: "من «الإشعارات والرسائل» ← «💬 إرسال رسالة / إشعار جديد».",
+    go: "notif",
+  },
+  {
+    t: "الحسابات",
+    k: "حساب حسابات ايقاف موقوف دخول كلمه مرور طالب ولي امر",
+    a: "من «إدارة الحسابات»: كلمات المرور وإيقاف الحسابات. يدخل الطالب أو ولي أمره برقم هويته وكلمة المرور (الافتراضية 1111).",
+    go: "accounts",
+  },
+  {
+    t: "تحديث كل الأجهزة",
+    k: "تحديث اجهزه جهاز نسخه جديده رفع",
+    a: "بعد رفع أي تحديث: «الإعدادات» ← «📢 تحديث كل الأجهزة الآن» (بعد نحو نصف ساعة من الرفع).",
+    go: "settings",
+  },
+  {
+    t: "النسخة الاحتياطية",
+    k: "نسخه احتياطيه حفظ تنزيل backup",
+    a: "من «الإعدادات» ← «💾 تنزيل نسخة احتياطية (Excel)»، متاحة مرة كل أسبوعين.",
+    go: "settings",
+  },
+  {
+    t: "هوية المنصة والألوان",
+    k: "هويه الوان لون تصميم شكل ثيم الهدى",
+    a: "من «الإعدادات» ← هوية المنصة: اختر الهوية (مثل «الهدى الجديد») ثم «💾 حفظ الهوية لجميع المستخدمين».",
+    go: "settings",
+  },
+  {
+    t: "نطاق تحضير المعلم",
+    k: "موقع نطاق مسافه خريطه تحضير ذاتي جغرافي",
+    a: "من «الإعدادات» ← إعدادات المَجْمَع: الموقع والمسافة المسموحة، فلا يحضّر المعلم نفسه إلا داخلها.",
+    go: "settings",
+  },
+  {
+    t: "التسميع عن بعد",
+    k: "عن بعد غرفه اتصال صوت",
+    a: "من «التسميع عن بعد» (تجريبي لك): لكل حلقة رابط غرفة ثابت.",
+    go: "remote",
+  },
+  {
+    t: "الطباعة والتصدير",
+    k: "طباعه اطبع excel اكسل pdf تصدير تنزيل",
+    a: "أغلب الجداول فيها أزرار «🖨️ طباعة» و«📤 تصدير Excel» و«📄 تنزيل PDF» أعلى الجدول.",
+  },
+];
+
+// أسئلة الأرقام من بيانات هذا الجهاز
+function assistantToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+const ASSISTANT_DATA = [
+  {
+    t: "كم عدد الطلاب؟",
+    k: "كم عدد طلاب الطلاب",
+    f: () => {
+      const st = window.appStore?.students || [];
+      const active = st.filter((s) => s.status === "active").length;
+      const pending = st.filter((s) => s.status === "pending").length;
+      return `الطلاب الحاليون: ${active}.` + (pending ? `\nطلبات تسجيل تنتظر: ${pending}.` : "");
+    },
+    go: "students",
+  },
+  {
+    t: "كم عدد المعلمين؟",
+    k: "كم عدد معلمين المعلمين موظفين",
+    f: () => {
+      const all = window.appStore?.teachers || [];
+      const t = all.filter((x) => x.status !== "suspended");
+      const by = new Map();
+      t.forEach((x) => {
+        const r = getTeacherJobRole(x);
+        by.set(r, (by.get(r) || 0) + 1);
+      });
+      return (
+        `الموظفون: ${t.length}` +
+        (by.size ? ` (${[...by].map(([r, n]) => `${r} ${n}`).join("، ")})` : "") +
+        "." +
+        (all.length - t.length ? `\nوالموقوفون: ${all.length - t.length}.` : "")
+      );
+    },
+    go: "teachers",
+  },
+  {
+    t: "كم عدد الحلقات؟",
+    k: "كم عدد حلقات الحلقات",
+    f: () => `الحلقات: ${(window.appStore?.circles || []).length}.`,
+    go: "circles",
+  },
+  {
+    t: "من لم يُحضَّر من المعلمين اليوم؟",
+    k: "من لم يحضر معلمين المعلمين اليوم تحضير غير محضر",
+    f: () => {
+      const today = assistantToday();
+      const recs = window.appStore?.teacherAttendance || [];
+      const list = (window.appStore?.teachers || []).filter(
+        (t) =>
+          t.status !== "suspended" &&
+          !recs.some((a) => a.teacherId === t.id && a.date === today && a.status),
+      );
+      if (!list.length) return "✅ كل المعلمين لهم حالة مسجلة اليوم.";
+      return `لم تُسجَّل حالة اليوم لـ (${list.length}):\n• ${list
+        .slice(0, 15)
+        .map((t) => t.name)
+        .join("\n• ")}${list.length > 15 ? "\n• ..." : ""}`;
+    },
+    go: "tatt",
+  },
+  {
+    t: "كم طالباً غائباً اليوم؟",
+    k: "غائب غائبين غياب الطلاب اليوم كم",
+    f: () => {
+      const today = assistantToday();
+      const att = (window.appStore?.attendance || []).filter((a) => a.date === today);
+      const absent = att.filter((a) => a.status === "absent").length;
+      const present = att.filter(
+        (a) => a.status === "present" || a.status === "late",
+      ).length;
+      return `اليوم: حاضر ${present}، غائب ${absent} (من المسجَّل على هذا الجهاز).`;
+    },
+    go: "att",
+  },
+  {
+    t: "كم تسميعاً رُصد اليوم؟",
+    k: "كم تسميع رصد اليوم سمع",
+    f: () => {
+      const today = assistantToday();
+      const n = (window.appStore?.tasmeea || []).filter(
+        (r) =>
+          r.date === today &&
+          (typeof isTasmeeaRecordRecited !== "function" ||
+            isTasmeeaRecordRecited(r)),
+      ).length;
+      return `رُصد تسميع (${n}) طالباً اليوم.`;
+    },
+    go: "tasmeea",
+  },
+  {
+    t: "هل توجد أيام إضافية تنتظر الاعتماد؟",
+    k: "ايام اضافيه تنتظر اعتماد معلقه هذا الشهر",
+    f: () => {
+      const now = new Date();
+      const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      if (!isPayrollV2Month(month)) return "لا يوجد.";
+      const dn = window.appStore?.settings?.directorName || "المدير";
+      const people = [
+        { id: "admin_main", name: dn },
+        ...(window.appStore?.teachers || []).filter((t) => t.status !== "suspended"),
+      ];
+      const lines = [];
+      people.forEach((p) => {
+        const row = computePayrollRowV2(p.id, month, getPayrollRecord(p.id, month));
+        if (row.extraPendingDates.length)
+          lines.push(`${p.name}: ${row.extraPendingDates.length}`);
+      });
+      return lines.length
+        ? `أيام إضافية تنتظر اعتمادك هذا الشهر:\n• ${lines.join("\n• ")}`
+        : "✅ لا توجد أيام إضافية تنتظر الاعتماد هذا الشهر.";
+    },
+    go: "payroll",
+  },
+];
+
+const ASSISTANT_STOP = new Set(
+  "كيف ما ماذا هل في من الى الي على عن او و اريد ابي ابغي ابغى ممكن طريقه كيفيه اين وين لماذا ليش لو سمحت عندي اسوي اعمل اقدر يمكن هذا هذه ذلك التي الذي فيه به لي له مع ثم بعد قبل كل".split(
+    " ",
+  ),
+);
+function assistantNorm(t) {
+  return String(t || "")
+    .toLowerCase()
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .replace(/[^\u0621-\u064Aa-z0-9\s]/g, " ");
+}
+function assistantStem(w) {
+  for (const pre of ["وال", "بال", "فال", "كال", "لل", "ال"])
+    if (w.startsWith(pre) && w.length - pre.length >= 3) return w.slice(pre.length);
+  if (w.startsWith("و") && w.length >= 5) return w.slice(1);
+  return w;
+}
+function assistantTokens(t) {
+  return assistantNorm(t)
+    .split(/\s+/)
+    .filter((w) => w && !ASSISTANT_STOP.has(w))
+    .map(assistantStem)
+    .filter((w) => w.length >= 2);
+}
+function assistantScore(qTokens, entry) {
+  if (!entry._k)
+    entry._k = assistantTokens(entry.k + " " + entry.t);
+  let score = 0;
+  qTokens.forEach((q) => {
+    let best = 0;
+    entry._k.forEach((k) => {
+      if (q === k) best = Math.max(best, 2);
+      else if (q.length >= 3 && k.length >= 3 && (k.includes(q) || q.includes(k)))
+        best = Math.max(best, 1);
+    });
+    score += best;
+  });
+  return score;
+}
+
+function assistantEnsure() {
+  if (!document.getElementById("assistant-style")) {
+    const st = document.createElement("style");
+    st.id = "assistant-style";
+    st.textContent = `
+#assistant-fab{position:fixed;left:16px;bottom:16px;z-index:9990;width:56px;height:56px;border-radius:50%;border:none;cursor:pointer;background:linear-gradient(135deg,#12808f,#0d5566);color:#fff;font-size:26px;box-shadow:0 8px 22px rgba(13,85,102,.35)}
+#assistant-panel{position:fixed;left:16px;bottom:82px;z-index:9991;width:360px;max-width:calc(100vw - 32px);height:min(560px,calc(100vh - 120px));background:#fff;border-radius:18px;box-shadow:0 14px 40px rgba(13,37,54,.25);display:none;flex-direction:column;overflow:hidden;direction:rtl;font-family:inherit}
+#assistant-panel.open{display:flex}
+.as-head{display:flex;align-items:center;gap:8px;padding:12px 14px;background:linear-gradient(135deg,#12808f,#0d5566);color:#fff}
+.as-head b{font-size:15px}.as-head small{opacity:.85;font-size:11.5px;display:block}
+.as-head button{margin-inline-start:auto;background:rgba(255,255,255,.18);border:none;color:#fff;width:32px;height:32px;border-radius:10px;cursor:pointer;font-size:16px}
+.as-body{flex:1;overflow:auto;padding:12px;background:#f6f8f9;display:flex;flex-direction:column;gap:8px}
+.as-msg{max-width:88%;padding:9px 12px;border-radius:14px;white-space:pre-line;line-height:1.7;font-size:14px}
+.as-bot{background:#fff;border:1px solid #e3eaec;align-self:flex-start;border-top-right-radius:4px}
+.as-me{background:#0e6b7a;color:#fff;align-self:flex-end;border-top-left-radius:4px}
+.as-go{display:inline-block;margin-top:6px;border:1.5px solid #0e6b7a;color:#0e6b7a;background:#fff;border-radius:10px;padding:3px 10px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.as-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;border-top:1px solid #eef2f3;background:#fff}
+.as-chips button{border:1px solid #d6e4e8;background:#f4f9fa;color:#0e4f5c;border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.as-form{display:flex;gap:6px;padding:10px 12px;border-top:1px solid #eef2f3;background:#fff}
+.as-form input{flex:1;border:1px solid #d6e4e8;border-radius:12px;padding:9px 12px;font:inherit}
+.as-form button{border:none;border-radius:12px;padding:0 14px;background:#0e6b7a;color:#fff;font:inherit;font-weight:800;cursor:pointer}
+@media (max-width:992px){#assistant-fab{bottom:84px}#assistant-panel{bottom:150px;height:min(520px,calc(100vh - 180px))}}
+@media print{#assistant-fab,#assistant-panel{display:none!important}}
+`;
+    document.head.appendChild(st);
+  }
+  let fab = document.getElementById("assistant-fab");
+  if (!fab) {
+    fab = document.createElement("button");
+    fab.id = "assistant-fab";
+    fab.type = "button";
+    fab.title = "المساعد: اسألني عن أي شيء في البرنامج";
+    fab.textContent = "💬";
+    fab.onclick = () => toggleAssistantPanel();
+    document.body.appendChild(fab);
+  }
+  let panel = document.getElementById("assistant-panel");
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "assistant-panel";
+    panel.innerHTML = `
+      <div class="as-head"><span style="font-size:22px">🤖</span><div><b>المساعد</b><small>اسألني عن أي شيء في البرنامج</small></div><button type="button" title="إغلاق" onclick="toggleAssistantPanel(false)">✕</button></div>
+      <div class="as-body" id="assistant-body"></div>
+      <div class="as-chips" id="assistant-chips"></div>
+      <form class="as-form" onsubmit="event.preventDefault(); assistantAsk(document.getElementById('assistant-input').value);">
+        <input id="assistant-input" type="text" autocomplete="off" placeholder="اكتب سؤالك... مثل: كيف أضيف طالباً؟" />
+        <button type="submit">إرسال</button>
+      </form>`;
+    document.body.appendChild(panel);
+    assistantSay(
+      "أهلاً بك 👋 أنا مساعد بسيط: أشرح لك أي شيء في البرنامج وآخذك لصفحته، وأجيبك عن أرقام اليوم. اكتب سؤالك أو اختر:",
+    );
+    assistantChips();
+  }
+  return { fab, panel };
+}
+
+// يظهر الزر للمدير فقط، ويختفي عند الخروج
+window.ensureAssistantFab = function () {
+  const isAdmin = window.currentUser?.role === window.ROLES?.ADMIN;
+  if (!isAdmin) {
+    document.getElementById("assistant-fab")?.remove();
+    document.getElementById("assistant-panel")?.remove();
+    return;
+  }
+  assistantEnsure();
+};
+
+window.toggleAssistantPanel = function (force) {
+  const { panel } = assistantEnsure();
+  const open = force === undefined ? !panel.classList.contains("open") : !!force;
+  panel.classList.toggle("open", open);
+  if (open) setTimeout(() => document.getElementById("assistant-input")?.focus(), 50);
+};
+
+function assistantChips(list) {
+  const box = document.getElementById("assistant-chips");
+  if (!box) return;
+  const items = list || [
+    "كيف أضيف طالباً؟",
+    "تحضير المعلمين",
+    "الأيام الإضافية والجمعة",
+    "من لم يُحضَّر من المعلمين اليوم؟",
+    "كم عدد الطلاب؟",
+    "المصحف (تجريبي)",
+  ];
+  box.innerHTML = "";
+  items.forEach((q) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = q;
+    b.onclick = () => assistantAsk(q);
+    box.appendChild(b);
+  });
+}
+
+function assistantSay(text, goKey, mine) {
+  const body = document.getElementById("assistant-body");
+  if (!body) return;
+  const div = document.createElement("div");
+  div.className = "as-msg " + (mine ? "as-me" : "as-bot");
+  div.textContent = text;
+  if (goKey && ASSISTANT_GO[goKey]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "as-go";
+    b.textContent = `↩ اذهب إلى «${ASSISTANT_GO[goKey][0]}»`;
+    b.onclick = () => {
+      try {
+        ASSISTANT_GO[goKey][1]();
+      } catch (e) {}
+      if (window.innerWidth <= 992) toggleAssistantPanel(false);
+    };
+    div.appendChild(document.createElement("br"));
+    div.appendChild(b);
+  }
+  body.appendChild(div);
+  body.scrollTop = body.scrollHeight;
+}
+
+window.assistantAsk = function (q) {
+  q = String(q || "").trim();
+  const input = document.getElementById("assistant-input");
+  if (input) input.value = "";
+  if (!q) return;
+  assistantSay(q, null, true);
+  const tokens = assistantTokens(q);
+  const askNumber = /(^|\s)(كم|عدد|من لم|هل توجد)/.test(assistantNorm(q));
+  const scored = [...ASSISTANT_DATA.map((e) => ({ e, data: true })), ...ASSISTANT_KB.map((e) => ({ e }))]
+    .map((x) => ({
+      ...x,
+      s: assistantScore(tokens, x.e) + (x.data && askNumber ? 1 : 0) + (x.e.t === q ? 5 : 0),
+    }))
+    .sort((a, b) => b.s - a.s);
+  const best = scored[0];
+  if (!best || best.s < 2) {
+    assistantSay(
+      "لم أفهم سؤالك تماماً 🙏 جرّب كلمات أخرى، أو اختر من هذه:",
+    );
+    const near = scored
+      .filter((x) => x.s > 0)
+      .slice(0, 4)
+      .map((x) => x.e.t);
+    assistantChips(near.length ? near : undefined);
+    return;
+  }
+  let answer = "";
+  try {
+    answer = best.data ? best.e.f() : best.e.a;
+  } catch (e) {
+    answer = "تعذّر حساب ذلك الآن.";
+  }
+  assistantSay(answer, best.e.go);
+  // اقتراحات قريبة
+  const more = scored
+    .slice(1)
+    .filter((x) => x.s >= 2)
+    .slice(0, 3)
+    .map((x) => x.e.t);
+  assistantChips(more.length ? more : undefined);
 };
