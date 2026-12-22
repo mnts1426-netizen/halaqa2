@@ -421,59 +421,19 @@ window.handleLoginFormSubmit = function (e) {
     return false;
   }
 
-  // 4. حسابات الطلاب
-  const students = window.appStore?.students || [];
-  const foundStudent = students.find(
-    (s) =>
-      s.phone === userVal ||
-      s.nationalId === userVal ||
-      s.name === userVal ||
-      s.id === userVal,
-  );
-
-  if (foundStudent) {
-    if (
-      foundStudent.status === "archived" ||
-      window.isAccountBlocked({ role: window.ROLES.STUDENT, id: foundStudent.id })
-    ) {
-      alert(
-        foundStudent.status === "pending"
-          ? "⚠️ طلب الالتحاق لم يُقبل بعد من إدارة المَجْمَع."
-          : "⚠️ هذا الحساب موقوف (مؤرشف).",
-      );
-      return false;
-    }
-
-    const studentUserRec = (window.appStore?.users || []).find(
-      (u) =>
-        u.id === foundStudent.id ||
-        u.username === foundStudent.nationalId ||
-        u.username === foundStudent.phone,
-    );
-
-    const expectedStudentPass = studentUserRec ? studentUserRec.pass : "1111";
-    if (passVal !== expectedStudentPass) {
+  // 4. حسابات الطلاب (يُقرأ حساب الطالب من الخادم ثم يُقارن، والإخوة بجوال واحد يُميَّزون بكلمة المرور)
+  const studentLoginFields = ["phone", "nationalId", "name", "id"];
+  if (findStudentsByLoginId(userVal, studentLoginFields).length) {
+    runStudentLogin(userVal, passVal, studentLoginFields, () => {
       // جهاز لم تكتمل فيه البيانات (مثل جوال ولي أمر): قد يكون الداخل معلماً رقمه يطابق جوال
       // طالب، فتُحمَّل البيانات أولاً ثم تُعاد المحاولة مرة واحدة
       if (
         typeof ensureFullDataThenRetry === "function" &&
         ensureFullDataThenRetry(() => handleLoginFormSubmit())
       )
-        return false;
-      alert("❌ الرقم السري للطالب غير صحيح! (الرقم السري الافتراضي: 1111)");
-      return false;
-    }
-
-    const studentSessionUser = {
-      id: foundStudent.id,
-      name: foundStudent.name,
-      phone: foundStudent.phone,
-      role: window.ROLES.STUDENT,
-      circleId: foundStudent.circleId,
-      photoURL: foundStudent.photoURL || "",
-      createdAt: foundStudent.createdAt || Date.now(),
-    };
-    doLogin(studentSessionUser, false);
+        return;
+      alert("❌ الرقم السري للطالب غير صحيح! (الرقم السري الافتراضي لمن لم يغيّره: 1111)");
+    });
     return false;
   }
 
@@ -584,55 +544,15 @@ window.handleStudentLoginFormSubmit = function (e) {
   }
 
   if (!passVal) {
-    alert("يرجى إدخال الرقم السري للطالب (1111).");
+    alert("يرجى إدخال الرقم السري للطالب.");
     return false;
   }
 
-  const students = window.appStore?.students || [];
-  const foundStudent = students.find(
-    (s) =>
-      s.phone === identifier ||
-      s.nationalId === identifier ||
-      s.name === identifier ||
-      s.parentPhone === identifier,
-  );
-
-  if (foundStudent) {
-    if (
-      foundStudent.status === "archived" ||
-      window.isAccountBlocked({ role: window.ROLES.STUDENT, id: foundStudent.id })
-    ) {
-      alert(
-        foundStudent.status === "pending"
-          ? "⚠️ طلب الالتحاق لم يُقبل بعد من إدارة المَجْمَع."
-          : "⚠️ هذا الحساب موقوف (مؤرشف).",
-      );
-      return false;
-    }
-
-    const userRec = (window.appStore?.users || []).find(
-      (u) =>
-        u.id === foundStudent.id ||
-        u.username === foundStudent.nationalId ||
-        u.username === foundStudent.phone,
-    );
-
-    const expectedPass = userRec ? userRec.pass : "1111";
-    if (passVal !== expectedPass) {
-      alert("❌ الرقم السري للطالب غير صحيح! يرجى إدخال (1111).");
-      return false;
-    }
-
-    const studentSessionUser = {
-      id: foundStudent.id,
-      name: foundStudent.name,
-      phone: foundStudent.phone,
-      role: window.ROLES.STUDENT,
-      circleId: foundStudent.circleId,
-      photoURL: foundStudent.photoURL || "",
-      createdAt: foundStudent.createdAt || Date.now(),
-    };
-    doLogin(studentSessionUser, false);
+  const portalLoginFields = ["phone", "nationalId", "name", "parentPhone"];
+  if (findStudentsByLoginId(identifier, portalLoginFields).length) {
+    runStudentLogin(identifier, passVal, portalLoginFields, () => {
+      alert("❌ الرقم السري غير صحيح! (الرقم السري الافتراضي لمن لم يغيّره: 1111)");
+    });
     return false;
   }
 
@@ -752,15 +672,43 @@ window.removeMyProfilePhoto = function () {
   if (removeBtn) removeBtn.style.display = "none";
 };
 
-window.handleSaveMyProfile = function (e) {
+window.handleSaveMyProfile = async function (e) {
   if (e && e.preventDefault) e.preventDefault();
 
   const user = window.currentUser;
   if (!user) return;
 
-  const newPass = (
+  let newPass = (
     document.getElementById("my-profile-password")?.value || ""
   ).trim();
+
+  // الطالب: كلمة المرور الجديدة تُحفظ أولاً ولا يُعلن النجاح إلا بعد تأكيد الخادم
+  const isStudentUser = user.role === window.ROLES.STUDENT;
+  if (isStudentUser && newPass) {
+    if (newPass.length < 4) {
+      alert("⚠️ كلمة المرور ٤ أرقام أو حروف على الأقل.");
+      return;
+    }
+    if (WEAK_STUDENT_PASSWORDS.includes(newPass)) {
+      alert("⚠️ اختر كلمة مرور غير 1111 و1234.");
+      return;
+    }
+    const submitBtn = document.querySelector(
+      '#form-edit-my-profile button[type="submit"]',
+    );
+    if (submitBtn) submitBtn.disabled = true;
+    let res;
+    try {
+      res = await saveStudentNewPassword(user, newPass);
+    } catch (err) {
+      res = { ok: false, reason: "failed" };
+    }
+    if (submitBtn) submitBtn.disabled = false;
+    if (!res || !res.ok) {
+      alert(studentPassSaveErrorText(res && res.reason));
+      return;
+    }
+  }
 
   let newPhotoURL = user.photoURL;
   if (window._pendingMyProfilePhotoDataUrl) {
@@ -769,11 +717,12 @@ window.handleSaveMyProfile = function (e) {
     newPhotoURL = null;
   }
 
+  // (كان الشرط الأخير يطابق أي حساب بلا اسم مستخدم حين لا يكون للجلسة اسم مستخدم، كجلسة الطالب)
   const userRec = (window.appStore?.users || []).find(
     (u) =>
       u.id === user.id ||
       (user.userId && u.id === user.userId) ||
-      u.username === user.username,
+      (user.username && u.username === user.username),
   );
 
   // تُرسل الصورة وكلمة المرور فقط (لا السجل كاملاً): نسخة الجوال قد تكون قديمة فكانت تُرجع
@@ -781,10 +730,10 @@ window.handleSaveMyProfile = function (e) {
   // تعديلات المدير الأحدث
   const partialOpts = { keepLocalStamp: true };
   if (userRec) {
-    if (newPass) userRec.pass = newPass;
+    if (newPass && !isStudentUser) userRec.pass = newPass;
     userRec.photoURL = newPhotoURL || null;
     const userPatch = { id: userRec.id, photoURL: userRec.photoURL };
-    if (newPass) userPatch.pass = newPass;
+    if (newPass && !isStudentUser) userPatch.pass = newPass;
     if (typeof saveToCloud === "function")
       saveToCloud("users", userRec.id, userPatch, false, partialOpts);
   }
@@ -840,7 +789,17 @@ window.handleSaveMyProfile = function (e) {
   window._pendingMyProfilePhotoRemoved = false;
 
   closeModal("modal-edit-my-profile");
-  if (newPass) offerBrowserToSavePassword(user, newPass);
+  if (newPass) {
+    const stuRec = isStudentUser
+      ? (window.appStore?.students || []).find((s) => s.id === user.id)
+      : null;
+    offerBrowserToSavePassword(
+      stuRec
+        ? { ...user, username: stuRec.nationalId || stuRec.phone || user.phone }
+        : user,
+      newPass,
+    );
+  }
   alert("✅ تم حفظ تعديلات حسابك بنجاح!");
 };
 
@@ -887,12 +846,12 @@ window.doLogin = function (user, isAutoSession = false) {
       );
     }
   } else if (user.role === window.ROLES.STUDENT) {
-    const stuObj = (window.appStore?.students || []).find(
-      (s) =>
-        s.id === user.id ||
-        s.nationalId === user.username ||
-        s.phone === user.phone,
-    );
+    const stuList = window.appStore?.students || [];
+    const stuObj =
+      stuList.find((s) => s.id === user.id) ||
+      (user.username
+        ? stuList.find((s) => s.nationalId && s.nationalId === user.username)
+        : null);
     if (stuObj) {
       stuObj.lastLogin = loginTimestampStr;
       if (typeof saveToCloud === "function")
@@ -911,7 +870,7 @@ window.doLogin = function (user, isAutoSession = false) {
     (u) =>
       u.id === user.id ||
       (user.userId && u.id === user.userId) ||
-      u.username === user.username,
+      (user.username && u.username === user.username),
   );
   if (userRec && !userRec._localSeed) {
     userRec.lastLogin = loginTimestampStr;
@@ -991,6 +950,9 @@ window.doLogin = function (user, isAutoSession = false) {
   if (typeof updateDataLoadingOverlay === "function") updateDataLoadingOverlay();
   if (typeof updatePendingWritesIndicator === "function")
     updatePendingWritesIndicator();
+  if (typeof applyMyLook === "function") applyMyLook();
+  if (typeof scheduleForcedStudentPasswordCheck === "function")
+    scheduleForcedStudentPasswordCheck(isAutoSession);
 };
 
 // حساب الشاشة: عند الدخول يُطلب ملء الشاشة فوراً (تنجح مباشرة بعد ضغط زر الدخول). وإن رفضها
@@ -3076,6 +3038,10 @@ window.updateDataLoadingOverlay = function () {
 
 window.handleLogout = function () {
   window.currentUser = null;
+  if (typeof hideForcedPasswordOverlay === "function") hideForcedPasswordOverlay();
+  if (typeof closeMyLook === "function" && document.getElementById("my-look-overlay"))
+    closeMyLook(false);
+  if (typeof applyMyLook === "function") applyMyLook();
   if (typeof ensureAssistantFab === "function") ensureAssistantFab();
   // إيقاف استماع شاشة العرض ومؤقتاتها حتى لا تستمر القراءات بعد الخروج
   if (typeof stopScreenLiveSync === "function") stopScreenLiveSync();
@@ -3252,3 +3218,642 @@ window.closeModal = function (modalId) {
     document.addEventListener("DOMContentLoaded", start);
   else start();
 })();
+
+// ==========================================================================
+// دخول الطالب: كل الطلاب المطابقين للمدخل (الإخوة قد يشتركون في جوال ولي الأمر) ويُقبل منهم من
+// تطابق كلمة مروره. يُقرأ حساب كل منهم من الخادم أولاً، فلا تُقبل كلمة مرور قديمة من نسخة جهاز
+// قديمة ولا تُرفض الجديدة
+// ==========================================================================
+function buildStudentSessionUser(stu) {
+  return {
+    id: stu.id,
+    name: stu.name,
+    phone: stu.phone,
+    role: window.ROLES.STUDENT,
+    circleId: stu.circleId,
+    photoURL: stu.photoURL || "",
+    createdAt: stu.createdAt || Date.now(),
+  };
+}
+
+function findStudentsByLoginId(identifier, fields) {
+  const key = String(identifier || "").trim();
+  if (!key) return [];
+  return (window.appStore?.students || []).filter(
+    (s) => s && fields.some((f) => s[f] && String(s[f]).trim() === key),
+  );
+}
+
+async function resolveStudentLogin(identifier, passVal, fields) {
+  const cands = findStudentsByLoginId(identifier, fields);
+  if (!cands.length) return { status: "none" };
+  const open = cands.filter(
+    (s) =>
+      s.status !== "archived" &&
+      !window.isAccountBlocked({ role: window.ROLES.STUDENT, id: s.id }),
+  );
+  if (!open.length) return { status: "blocked", student: cands[0] };
+  if (typeof refreshStudentAccountFromServer === "function") {
+    await Promise.all(
+      open.slice(0, 5).map((s) =>
+        refreshStudentAccountFromServer(s).catch(() => false),
+      ),
+    );
+  }
+  const hit = open.find((s) => studentPasswordMatches(s, passVal));
+  return hit ? { status: "ok", student: hit } : { status: "wrong" };
+}
+
+function runStudentLogin(identifier, passVal, fields, onWrong) {
+  if (window.__studentLoginBusy) return;
+  window.__studentLoginBusy = true;
+  resolveStudentLogin(identifier, passVal, fields)
+    .then((res) => {
+      window.__studentLoginBusy = false;
+      if (res.status === "blocked") {
+        alert(
+          res.student && res.student.status === "pending"
+            ? "⚠️ طلب الالتحاق لم يُقبل بعد من إدارة المَجْمَع."
+            : "⚠️ هذا الحساب موقوف (مؤرشف).",
+        );
+        return;
+      }
+      if (res.status !== "ok") {
+        onWrong();
+        return;
+      }
+      doLogin(buildStudentSessionUser(res.student), false);
+    })
+    .catch((e) => {
+      window.__studentLoginBusy = false;
+      console.warn("تعذّر التحقق من دخول الطالب:", e);
+      alert("📶 تعذّر التحقق الآن. أعد المحاولة.");
+    });
+}
+
+// ==========================================================================
+// تغيير كلمة مرور الطالب إجبارياً: من دخل بكلمة المرور الافتراضية (1111) أو الضعيفة (1234) لا
+// يرى شيئاً حتى يغيّرها، ولا تُغلق النافذة إلا بعد تأكيد الخادم للحفظ، فلا تظهر له بعد ذلك أبداً
+// ==========================================================================
+const FP_LOCK_SVG =
+  '<svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const FP_CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>';
+
+function ensureForcedPasswordStyles() {
+  if (document.getElementById("fp-styles")) return;
+  const st = document.createElement("style");
+  st.id = "fp-styles";
+  st.textContent = `
+#force-pass-overlay{position:fixed;inset:0;z-index:100000;background:rgba(11,34,51,.55);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:110px 18px 30px;direction:rtl;font-family:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif}
+#force-pass-overlay *{box-sizing:border-box}
+#force-pass-overlay svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.fp-card{position:relative;width:100%;max-width:420px;background:#fff;color:#1a2531;border-radius:18px;padding:24px 20px 20px;box-shadow:0 1px 2px rgba(13,37,54,.05),0 8px 24px rgba(13,37,54,.07);border:1px solid rgba(13,37,54,.05);font-size:14px;line-height:1.5}
+.fp-new{position:absolute;top:-10px;left:16px;background:#c9a24a;color:#241a02;font-size:10.5px;font-weight:700;padding:2px 9px;border-radius:999px;box-shadow:0 4px 12px rgba(201,162,74,.45)}
+.fp-lock{width:64px;height:64px;border-radius:20px;margin:0 auto 12px;background:linear-gradient(135deg,#ecd9a4,#c9a24a);color:#2a1f05;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(201,162,74,.4)}
+.fp-lock svg{width:30px!important;height:30px!important}
+.fp-card h2{text-align:center;font-size:19px;font-weight:700;margin:0;color:#1a2531;font-family:inherit}
+.fp-sub{text-align:center;font-size:13px;color:#6c7886;margin:4px 0 16px}
+.fp-lbl{display:block;font-weight:600;font-size:13px;margin:0 2px 6px;color:#1a2531}
+.fp-field{background:#f8f6f1;border:1.5px solid #e6dfcf;border-radius:14px;padding:0 14px;display:flex;align-items:center;gap:10px;color:#6c7886;transition:all .15s}
+.fp-field:focus-within{border-color:#12849a;background:#fff;box-shadow:0 0 0 4px rgba(18,132,154,.12);color:#1a2531}
+.fp-field input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:12px 0;font-size:16px;font-family:inherit;color:#1a2531;direction:ltr;text-align:right;letter-spacing:2px}
+.fp-field input::placeholder{letter-spacing:0;color:#a2abb5;font-size:13px}
+.fp-meter{display:flex;gap:5px;margin:8px 2px 0}
+.fp-meter i{flex:1;height:5px;border-radius:5px;background:#e8e2d4;transition:background .2s}
+.fp-meter i.on{background:#2e8b62}
+.fp-rules{margin:12px 0 4px;font-size:12.5px}
+.fp-rules div{display:flex;align-items:center;gap:7px;margin:4px 0;color:#a2abb5;font-weight:600;transition:color .15s}
+.fp-rules div.ok{color:#2e8b62}
+.fp-rules svg{width:16px!important;height:16px!important}
+.fp-btn{display:flex;width:100%;align-items:center;justify-content:center;margin-top:10px;padding:13px;border:0;border-radius:14px;font-weight:700;font-size:14px;font-family:inherit;color:#fff;cursor:pointer;background:linear-gradient(135deg,#12849a,#0a5c71);box-shadow:0 8px 20px rgba(18,132,154,.35)}
+.fp-btn:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
+.fp-msg{display:none;margin-top:10px;background:#fbe8e5;color:#c84b3e;border-radius:12px;padding:9px 11px;font-size:12.5px;font-weight:600}
+.fp-warn{background:#fdf1db;color:#7a5309;border-radius:12px;padding:9px 11px;font-size:12px;margin-top:12px;display:flex;gap:8px;align-items:flex-start}
+.fp-warn svg{width:18px!important;height:18px!important}
+.fp-out{display:block;margin:12px auto 0;background:none;border:0;color:#6c7886;font-size:12px;font-family:inherit;text-decoration:underline;cursor:pointer}
+@media (min-width:700px){#force-pass-overlay{align-items:center;padding-top:30px}}
+`;
+  document.head.appendChild(st);
+}
+
+function forcedPasswordRules(p1, p2) {
+  const a = String(p1 || "").trim();
+  const b = String(p2 || "").trim();
+  return {
+    len: a.length >= 4,
+    weak: a.length > 0 && !WEAK_STUDENT_PASSWORDS.includes(a),
+    same: a.length > 0 && a === b,
+  };
+}
+
+function forcedPasswordStrength(p) {
+  const s = String(p || "").trim();
+  if (!s) return 0;
+  let n = 1;
+  if (s.length >= 6) n++;
+  if (/\d/.test(s) && /[^\d]/.test(s)) n++;
+  if (s.length >= 8) n++;
+  return Math.min(n, 4);
+}
+
+function updateForcedPasswordUi() {
+  const p1 = document.getElementById("fp-pass1")?.value || "";
+  const p2 = document.getElementById("fp-pass2")?.value || "";
+  const r = forcedPasswordRules(p1, p2);
+  const set = (id, ok) => document.getElementById(id)?.classList.toggle("ok", ok);
+  set("fp-r-len", r.len);
+  set("fp-r-weak", r.weak);
+  set("fp-r-same", r.same);
+  const strength = forcedPasswordStrength(p1);
+  document
+    .querySelectorAll("#force-pass-overlay .fp-meter i")
+    .forEach((el, i) => el.classList.toggle("on", i < strength));
+  const btn = document.getElementById("fp-save");
+  if (btn && !btn.dataset.busy) btn.disabled = !(r.len && r.weak && r.same);
+}
+
+window.showForcedPasswordOverlay = function (user, stu) {
+  ensureForcedPasswordStyles();
+  if (document.getElementById("force-pass-overlay")) return;
+  const firstName = String((stu && stu.name) || (user && user.name) || "")
+    .trim()
+    .split(/\s+/)[0];
+  const ov = document.createElement("div");
+  ov.id = "force-pass-overlay";
+  ov.setAttribute("role", "dialog");
+  ov.setAttribute("aria-modal", "true");
+  ov.innerHTML = `
+    <div class="fp-card">
+      <span class="fp-new">جديد · إجباري أول دخول</span>
+      <div class="fp-lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.2"/></svg></div>
+      <h2>أهلاً ${escapeHtml(firstName)}</h2>
+      <div class="fp-sub">لحماية حسابك، اختر كلمة مرور جديدة قبل المتابعة.<br>هذه الخطوة مرة واحدة فقط.</div>
+      <label class="fp-lbl" for="fp-pass1">كلمة المرور الجديدة</label>
+      <div class="fp-field">${FP_LOCK_SVG}<input id="fp-pass1" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="اكتب كلمة المرور الجديدة"></div>
+      <div class="fp-meter"><i></i><i></i><i></i><i></i></div>
+      <label class="fp-lbl" for="fp-pass2" style="margin-top:12px">تأكيد كلمة المرور</label>
+      <div class="fp-field">${FP_LOCK_SVG}<input id="fp-pass2" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="أعد كتابتها"></div>
+      <div class="fp-rules">
+        <div id="fp-r-len">${FP_CHECK_SVG}٤ أرقام أو حروف على الأقل</div>
+        <div id="fp-r-weak">${FP_CHECK_SVG}ليست 1111 ولا 1234</div>
+        <div id="fp-r-same">${FP_CHECK_SVG}الكلمتان متطابقتان</div>
+      </div>
+      <button type="button" class="fp-btn" id="fp-save" disabled onclick="submitForcedPassword()">حفظ ومتابعة</button>
+      <div class="fp-msg" id="fp-msg"></div>
+      <div class="fp-warn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><span>ولي الأمر يدخل بنفس الحساب، فأخبره بكلمة المرور الجديدة.</span></div>
+      <button type="button" class="fp-out" onclick="handleLogout()">تسجيل الخروج</button>
+    </div>`;
+  document.body.appendChild(ov);
+  ["fp-pass1", "fp-pass2"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", updateForcedPasswordUi);
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const btn = document.getElementById("fp-save");
+        if (btn && !btn.disabled) submitForcedPassword();
+      }
+    });
+  });
+  updateForcedPasswordUi();
+};
+
+window.hideForcedPasswordOverlay = function () {
+  document.getElementById("force-pass-overlay")?.remove();
+};
+
+function showForcedPasswordMsg(text) {
+  const el = document.getElementById("fp-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.style.display = text ? "block" : "none";
+}
+
+function studentPassSaveErrorText(reason) {
+  if (reason === "offline")
+    return "📶 لا يوجد اتصال بالإنترنت. اتصل بالإنترنت ثم اضغط «حفظ ومتابعة» مرة أخرى.";
+  if (reason === "timeout")
+    return "📶 الاتصال بطيء ولم يتأكد الحفظ بعد. تأكد من الإنترنت ثم اضغط «حفظ ومتابعة» مرة أخرى.";
+  return "⚠️ تعذّر حفظ كلمة المرور الآن. أعد المحاولة بعد قليل.";
+}
+
+window.submitForcedPassword = async function () {
+  const user = window.currentUser;
+  if (!user || user.role !== window.ROLES.STUDENT) {
+    hideForcedPasswordOverlay();
+    return;
+  }
+  const p1 = (document.getElementById("fp-pass1")?.value || "").trim();
+  const p2 = (document.getElementById("fp-pass2")?.value || "").trim();
+  const r = forcedPasswordRules(p1, p2);
+  if (!(r.len && r.weak && r.same)) {
+    updateForcedPasswordUi();
+    return;
+  }
+  const btn = document.getElementById("fp-save");
+  if (btn) {
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.textContent = "جارٍ الحفظ…";
+  }
+  showForcedPasswordMsg("");
+  let res;
+  try {
+    res = await saveStudentNewPassword(user, p1);
+  } catch (e) {
+    console.warn(e);
+    res = { ok: false, reason: "failed" };
+  }
+  if (btn) {
+    delete btn.dataset.busy;
+    btn.textContent = "حفظ ومتابعة";
+  }
+  if (!res || !res.ok) {
+    showForcedPasswordMsg(studentPassSaveErrorText(res && res.reason));
+    updateForcedPasswordUi();
+    return;
+  }
+  hideForcedPasswordOverlay();
+  const stu = (window.appStore?.students || []).find((s) => s.id === user.id);
+  offerBrowserToSavePassword(
+    { ...user, username: (stu && (stu.nationalId || stu.phone)) || user.phone },
+    p1,
+  );
+  alert("✅ تم حفظ كلمة المرور الجديدة. استعملها في كل دخول قادم.");
+};
+
+// final = نسخة الخادم وصلت (أو انتهى الانتظار): إن لم يوجد حساب أصلاً فكلمة مروره هي الافتراضية
+window.checkForcedStudentPassword = function (final) {
+  const u = window.currentUser;
+  if (!u || u.role !== window.ROLES.STUDENT) {
+    hideForcedPasswordOverlay();
+    return;
+  }
+  const stu = (window.appStore?.students || []).find(
+    (s) => String(s.id) === String(u.id),
+  ) || { id: u.id, name: u.name };
+  let need = studentNeedsPasswordChange(stu);
+  if (need === null && final) need = true;
+  if (need === true) showForcedPasswordOverlay(u, stu);
+  else if (need === false) hideForcedPasswordOverlay();
+};
+
+// بعد الدخول: الدخول الجديد قُرئ حسابه من الخادم للتو فيُفحص فوراً. الجلسة المحفوظة تنتظر وصول
+// حسابه من الخادم (المزامنة الخاصة بالطالب) حتى لا تظهر النافذة لمن غيّرها من جهاز آخر
+window.scheduleForcedStudentPasswordCheck = function (isAutoSession) {
+  clearTimeout(window.__fpCheckTimer);
+  const u = window.currentUser;
+  if (!u || u.role !== window.ROLES.STUDENT) {
+    hideForcedPasswordOverlay();
+    return;
+  }
+  if (!isAutoSession) {
+    checkForcedStudentPassword(true);
+    return;
+  }
+  window.__fpCheckTimer = setTimeout(() => checkForcedStudentPassword(true), 9000);
+};
+
+// تستدعيها مزامنة الطالب بعد قراءة حسابه من الخادم
+window.onStudentAccountLoaded = function () {
+  clearTimeout(window.__fpCheckTimer);
+  checkForcedStudentPassword(true);
+  if (typeof applyMyLook === "function") applyMyLook();
+};
+
+// ==========================================================================
+// «مظهري»: كل مستخدم (مدير، معلم، طالب) يختار لنفسه الألوان والوضع الليلي والخط وحجمه والحواف
+// وكثافة العرض. يخصّه وحده ولا يغيّر هوية المنصة عند غيره. يُحفظ في جهازه، وفي حسابه أيضاً (حقل
+// myLook فقط) ليصل لأجهزته الأخرى. «حسب المنصة» = يبقى على ما يختاره المدير للجميع
+// ==========================================================================
+const MY_LOOK_STORE_KEY = "HALAQA2_MY_LOOKS_V1";
+const MY_LOOK_ACTIVE_KEY = "HALAQA2_MY_LOOK_ACTIVE";
+const MY_LOOK_DEFAULT = {
+  theme: "",
+  mode: "day",
+  font: "",
+  size: 100,
+  radius: "",
+  density: "comfy",
+};
+const MY_LOOK_THEMES = [
+  { key: "", label: "حسب المنصة" },
+  { key: "huda", label: "الهدى", sw: ["#0a5c71", "#f6f2e9", "#c9a24a"] },
+  { key: "classic", label: "الأساسية", sw: ["#0a5c71", "#f8fafc", "#c59b27"] },
+  { key: "islamic", label: "الإسلامي", sw: ["#0e5a55", "#f1f2ea", "#b8913a"] },
+  { key: "modern", label: "العصري", sw: ["#0b6e77", "#f3f5f6", "#9fd3d8"] },
+  { key: "heritage", label: "التراثي", sw: ["#5a3a23", "#ece0c7", "#b8913a"] },
+  { key: "burgundy", label: "العنابي", sw: ["#7b1e34", "#f4eeeb", "#c09a4a"] },
+  { key: "olive", label: "الزيتوني", sw: ["#5b6b2e", "#f1f0e5", "#a8893d"] },
+  { key: "sky", label: "السماوي", sw: ["#2f7fb5", "#eef5fa", "#f2b84b"] },
+  { key: "night", label: "الليلي", sw: ["#0e161d", "#cdd1d6", "#74c7d2"] },
+];
+const MY_LOOK_FONTS = [
+  { key: "", label: "حسب المنصة", css: "" },
+  { key: "plex", label: "بلكس", css: '"IBM Plex Sans Arabic", "Tajawal", sans-serif' },
+  { key: "tajawal", label: "تجوّل", css: '"Tajawal", "Cairo", sans-serif' },
+  { key: "cairo", label: "القاهرة", css: '"Cairo", "Tajawal", sans-serif' },
+  { key: "amiri", label: "أميري", css: '"Amiri", "Cairo", serif' },
+];
+const MY_LOOK_RADIUS = {
+  sharp: ["4px", "6px", "8px"],
+  round: ["14px", "22px", "28px"],
+};
+
+function normalizeMyLook(raw) {
+  const l = { ...MY_LOOK_DEFAULT, ...(raw && typeof raw === "object" ? raw : {}) };
+  if (!MY_LOOK_THEMES.some((t) => t.key === l.theme)) l.theme = "";
+  if (!["day", "night", "auto"].includes(l.mode)) l.mode = "day";
+  if (!MY_LOOK_FONTS.some((f) => f.key === l.font)) l.font = "";
+  l.size = Math.min(130, Math.max(85, Math.round(Number(l.size) / 5) * 5 || 100));
+  if (!["", "sharp", "round"].includes(l.radius)) l.radius = "";
+  if (!["comfy", "dense"].includes(l.density)) l.density = "comfy";
+  return l;
+}
+
+function myLookIsDefault(l) {
+  const n = normalizeMyLook(l);
+  return Object.keys(MY_LOOK_DEFAULT).every((k) => n[k] === MY_LOOK_DEFAULT[k]);
+}
+
+function myLookUserKey(u) {
+  return u && u.id ? `${u.role}:${u.id}` : "";
+}
+
+function readMyLookStore() {
+  try {
+    const v = JSON.parse(localStorage.getItem(MY_LOOK_STORE_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeMyLookStore(store) {
+  try {
+    localStorage.setItem(MY_LOOK_STORE_KEY, JSON.stringify(store));
+  } catch (e) {}
+}
+
+// سجل حساب المستخدم في users (لا يُكتب في الحساب الاحتياطي المحلي ولا في حساب غير موجود)
+function myLookAccountRec(u) {
+  if (!u) return null;
+  const users = window.appStore?.users || [];
+  const ids =
+    u.role === window.ROLES.TEACHER ? [u.userId, u.id] : [u.id];
+  for (const id of ids) {
+    if (!id) continue;
+    const r = users.find((x) => x && !x._localSeed && String(x.id) === String(id));
+    if (r) return r;
+  }
+  return null;
+}
+
+function myLookAllowedFor(u) {
+  return !!(u && u.role && u.role !== window.ROLES.SCREEN);
+}
+
+// مظهر المستخدم الحالي: الأحدث بين نسخة الجهاز ونسخة الحساب
+window.getMyLook = function () {
+  const u = window.currentUser;
+  if (!myLookAllowedFor(u)) return null;
+  const key = myLookUserKey(u);
+  const store = readMyLookStore();
+  const local = store[key];
+  const rec = myLookAccountRec(u);
+  const acct = rec && rec.myLook && typeof rec.myLook === "object" ? rec.myLook : null;
+  let best = local || null;
+  if (acct && (!local || (Number(acct.at) || 0) > (Number(local.at) || 0))) {
+    best = acct;
+    store[key] = acct;
+    writeMyLookStore(store);
+  }
+  return best ? normalizeMyLook(best) : null;
+};
+
+function systemPrefersDark() {
+  try {
+    return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  } catch (e) {
+    return false;
+  }
+}
+
+function myLookShownTheme(look) {
+  if (!look) return null;
+  if (look.mode === "night" || (look.mode === "auto" && systemPrefersDark()))
+    return "night";
+  return look.theme || null;
+}
+
+// تستعملها applyAppTheme: الهوية التي تُعرض لهذا المستخدم بدل هوية المنصة (أو null)
+window.getMyLookShownTheme = function () {
+  return myLookShownTheme(
+    window.__myLookPreview !== undefined ? window.__myLookPreview : window.__myLookCurrent,
+  );
+};
+
+function paintMyLook(look) {
+  ensureMyLookStyles();
+  const root = document.documentElement;
+  const font = look ? MY_LOOK_FONTS.find((f) => f.key === look.font) : null;
+  if (font && font.css) root.style.setProperty("--font-family", font.css);
+  else root.style.removeProperty("--font-family");
+  root.style.fontSize = look && look.size !== 100 ? `${look.size}%` : "";
+  const rad = look ? MY_LOOK_RADIUS[look.radius] : null;
+  ["--radius-sm", "--radius-md", "--radius-lg"].forEach((v, i) => {
+    if (rad) root.style.setProperty(v, rad[i]);
+    else root.style.removeProperty(v);
+  });
+  root.classList.toggle("my-look-dense", !!(look && look.density === "dense"));
+  if (typeof applyAppTheme === "function")
+    applyAppTheme(window.savedAppTheme || "classic", false);
+}
+
+// تطبيق مظهر المستخدم الحالي (أو إزالته عند الخروج/لمن لا مظهر له)
+window.applyMyLook = function () {
+  const look = window.getMyLook();
+  window.__myLookCurrent = look && !myLookIsDefault(look) ? look : null;
+  if (window.__myLookPreview !== undefined) return;
+  paintMyLook(window.__myLookCurrent);
+  try {
+    if (window.__myLookCurrent)
+      localStorage.setItem(MY_LOOK_ACTIVE_KEY, JSON.stringify(window.__myLookCurrent));
+    else localStorage.removeItem(MY_LOOK_ACTIVE_KEY);
+  } catch (e) {}
+};
+
+try {
+  const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+  const onChange = () => {
+    const l = window.__myLookPreview !== undefined ? window.__myLookPreview : window.__myLookCurrent;
+    if (l && l.mode === "auto") paintMyLook(l);
+  };
+  if (mq && mq.addEventListener) mq.addEventListener("change", onChange);
+  else if (mq && mq.addListener) mq.addListener(onChange);
+} catch (e) {}
+
+function ensureMyLookStyles() {
+  if (document.getElementById("mylook-styles")) return;
+  const st = document.createElement("style");
+  st.id = "mylook-styles";
+  st.textContent = `
+@media screen{
+html.my-look-dense .card{padding:.9rem;margin-bottom:.9rem}
+html.my-look-dense .stat-card{padding:.85rem .8rem}
+html.my-look-dense .data-table th,html.my-look-dense .data-table td{padding:.5rem .65rem}
+html.my-look-dense .form-control{padding:.5rem .75rem}
+html.my-look-dense .btn{padding:.45rem 1rem}
+html.my-look-dense .form-group{margin-bottom:.7rem}
+}
+#my-look-overlay{position:fixed;inset:0;z-index:99990;background:rgba(11,34,51,.45);display:flex;justify-content:center;align-items:stretch;direction:rtl;font-family:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;font-size:14px;line-height:1.5}
+#my-look-overlay *{box-sizing:border-box}
+#my-look-overlay svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ml-sheet{position:relative;width:100%;max-width:480px;background:#f6f2e9;color:#1a2531;display:flex;flex-direction:column;height:100%;box-shadow:0 0 40px rgba(0,0,0,.25)}
+.ml-bar{height:64px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;background:#fff;border-bottom:1px solid #ebe4d4}
+.ml-bar b{font-size:16px;display:block;font-weight:700}
+.ml-bar small{font-size:11.5px;color:#6c7886}
+.ml-back{width:36px;height:36px;border-radius:11px;background:#f2eee5;display:flex;align-items:center;justify-content:center;border:0;cursor:pointer;color:#1a2531}
+.ml-chip{display:inline-flex;align-items:center;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:#f7eccf;color:#8a6a16;white-space:nowrap}
+.ml-wrap{flex:1;overflow-y:auto;padding:12px 14px 90px}
+.ml-sec{background:#fff;border-radius:18px;box-shadow:0 1px 2px rgba(13,37,54,.05),0 8px 24px rgba(13,37,54,.07);border:1px solid rgba(13,37,54,.05);padding:13px;margin-bottom:10px}
+.ml-sec h4{font-size:13.5px;font-weight:700;margin:0 0 9px;color:#1a2531;font-family:inherit}
+.ml-themes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ml-th{border:1.5px solid #ebe4d4;border-radius:14px;padding:8px 6px 7px;text-align:center;font-size:11.5px;font-weight:600;position:relative;cursor:pointer;background:#fff;color:#1a2531;font-family:inherit}
+.ml-th .sw{height:34px;border-radius:9px;display:flex;overflow:hidden;margin-bottom:5px}
+.ml-th .sw i{display:block}
+.ml-th .sw.auto{background:repeating-linear-gradient(135deg,#efe9dc 0 7px,#fff 7px 14px);align-items:center;justify-content:center;color:#6c7886;font-style:normal;font-size:16px}
+.ml-th.on{border-color:#12849a;box-shadow:0 0 0 3px rgba(18,132,154,.14)}
+.ml-th.on::after{content:"✓";position:absolute;top:-7px;left:-7px;width:20px;height:20px;border-radius:50%;background:#12849a;color:#fff;font-size:12px;line-height:20px}
+.ml-seg{display:flex;background:#efe9dc;border-radius:12px;padding:4px;gap:4px}
+.ml-seg button{flex:1;text-align:center;padding:7px 4px;border-radius:9px;font-weight:600;font-size:12.5px;color:#6c7886;border:0;background:transparent;cursor:pointer;font-family:inherit}
+.ml-seg button.on{background:#fff;color:#0a5c71;box-shadow:0 2px 8px rgba(13,37,54,.1)}
+.ml-fonts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.ml-fonts button{text-align:center;border:1.5px solid #ebe4d4;border-radius:12px;padding:7px 2px;font-size:13px;background:#fff;color:#1a2531;cursor:pointer}
+.ml-fonts button.on{border-color:#12849a;color:#0a5c71;font-weight:700;background:#f2f9fa}
+.ml-slider{display:flex;align-items:center;gap:10px;margin-top:12px;font-weight:700;color:#6c7886}
+.ml-slider input{flex:1;accent-color:#12849a;height:6px}
+.ml-size-val{font-size:11.5px;color:#6c7886;text-align:center;margin-top:2px}
+.ml-foot{position:absolute;left:14px;right:14px;bottom:16px;display:flex;gap:8px}
+.ml-save{flex:1;display:flex;align-items:center;justify-content:center;padding:13px;border:0;border-radius:14px;font-weight:700;font-size:14px;font-family:inherit;color:#fff;cursor:pointer;background:linear-gradient(135deg,#12849a,#0a5c71);box-shadow:0 8px 20px rgba(18,132,154,.35)}
+.ml-reset{padding:13px 14px;border-radius:14px;font-weight:700;font-size:13px;font-family:inherit;cursor:pointer;background:#fff;color:#0a5c71;border:1.5px solid #cfe3e7}
+@media (min-width:700px){#my-look-overlay{align-items:center;padding:20px}.ml-sheet{height:auto;max-height:92vh;border-radius:20px;overflow:hidden}.ml-wrap{padding-bottom:84px}}
+`;
+  document.head.appendChild(st);
+}
+
+let myLookDraft = null;
+
+function renderMyLookSheet() {
+  const box = document.getElementById("my-look-body");
+  if (!box || !myLookDraft) return;
+  const d = myLookDraft;
+  const themes = MY_LOOK_THEMES.map((t) => {
+    const sw = t.sw
+      ? `<div class="sw"><i style="flex:6;background:${t.sw[0]}"></i><i style="flex:3;background:${t.sw[1]}"></i><i style="flex:1;background:${t.sw[2]}"></i></div>`
+      : `<div class="sw auto"><i>⟲</i></div>`;
+    return `<button type="button" class="ml-th${d.theme === t.key ? " on" : ""}" onclick="setMyLookDraft('theme','${t.key}')">${sw}${t.label}</button>`;
+  }).join("");
+  const seg = (field, opts) =>
+    `<div class="ml-seg">${opts
+      .map(
+        ([v, label]) =>
+          `<button type="button" class="${d[field] === v ? "on" : ""}" onclick="setMyLookDraft('${field}','${v}')">${label}</button>`,
+      )
+      .join("")}</div>`;
+  const fonts = MY_LOOK_FONTS.map(
+    (f) =>
+      `<button type="button" class="${d.font === f.key ? "on" : ""}" style="font-family:${(f.css || "inherit").replace(/"/g, "'")}" onclick="setMyLookDraft('font','${f.key}')">${f.label}</button>`,
+  ).join("");
+  box.innerHTML = `
+    <div class="ml-sec"><h4>الهوية والألوان</h4><div class="ml-themes">${themes}</div></div>
+    <div class="ml-sec"><h4>الوضع</h4>${seg("mode", [["day", "نهاري"], ["night", "ليلي"], ["auto", "حسب الجوال"]])}</div>
+    <div class="ml-sec"><h4>الخط</h4><div class="ml-fonts">${fonts}</div>
+      <div class="ml-slider"><span style="font-size:12px">أ</span><input type="range" min="85" max="130" step="5" value="${d.size}" oninput="setMyLookDraft('size', this.value, true)" aria-label="حجم الخط"><span style="font-size:19px">أ</span></div>
+      <div class="ml-size-val" id="ml-size-val">حجم الخط: ${d.size === 100 ? "عادي" : d.size + "٪"}</div>
+    </div>
+    <div class="ml-sec"><h4>الحواف وكثافة العرض</h4>
+      <div style="margin-bottom:8px">${seg("radius", [["sharp", "حادة"], ["", "متوسطة"], ["round", "دائرية"]])}</div>
+      ${seg("density", [["comfy", "مريح"], ["dense", "مضغوط"]])}
+    </div>`;
+}
+
+window.setMyLookDraft = function (field, value, fromSlider) {
+  if (!myLookDraft) return;
+  myLookDraft[field] = field === "size" ? Number(value) : value;
+  myLookDraft = normalizeMyLook(myLookDraft);
+  window.__myLookPreview = myLookIsDefault(myLookDraft) ? null : myLookDraft;
+  paintMyLook(window.__myLookPreview);
+  if (fromSlider) {
+    const lbl = document.getElementById("ml-size-val");
+    if (lbl)
+      lbl.textContent = `حجم الخط: ${myLookDraft.size === 100 ? "عادي" : myLookDraft.size + "٪"}`;
+  } else {
+    renderMyLookSheet();
+  }
+};
+
+window.openMyLook = function () {
+  const u = window.currentUser;
+  if (!myLookAllowedFor(u)) return;
+  ensureMyLookStyles();
+  document.getElementById("my-look-overlay")?.remove();
+  myLookDraft = normalizeMyLook(window.getMyLook() || MY_LOOK_DEFAULT);
+  const ov = document.createElement("div");
+  ov.id = "my-look-overlay";
+  ov.setAttribute("role", "dialog");
+  ov.setAttribute("aria-modal", "true");
+  ov.innerHTML = `
+    <div class="ml-sheet">
+      <div class="ml-bar">
+        <button type="button" class="ml-back" onclick="closeMyLook(false)" aria-label="رجوع"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <div style="flex:1"><b>مظهري</b><small>يخصّك وحدك ولا يؤثر على غيرك</small></div>
+        <span class="ml-chip">جديد</span>
+      </div>
+      <div class="ml-wrap" id="my-look-body"></div>
+      <div class="ml-foot">
+        <button type="button" class="ml-reset" onclick="resetMyLookDraft()">الافتراضي</button>
+        <button type="button" class="ml-save" onclick="saveMyLook()">حفظ مظهري</button>
+      </div>
+    </div>`;
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) closeMyLook(false);
+  });
+  document.body.appendChild(ov);
+  renderMyLookSheet();
+};
+
+window.resetMyLookDraft = function () {
+  myLookDraft = normalizeMyLook(MY_LOOK_DEFAULT);
+  window.__myLookPreview = null;
+  paintMyLook(null);
+  renderMyLookSheet();
+};
+
+window.closeMyLook = function (keep) {
+  document.getElementById("my-look-overlay")?.remove();
+  myLookDraft = null;
+  delete window.__myLookPreview;
+  if (!keep) paintMyLook(window.__myLookCurrent || null);
+};
+
+window.saveMyLook = function () {
+  const u = window.currentUser;
+  if (!myLookAllowedFor(u) || !myLookDraft) return;
+  const look = { ...normalizeMyLook(myLookDraft), at: Date.now() };
+  const store = readMyLookStore();
+  store[myLookUserKey(u)] = look;
+  writeMyLookStore(store);
+  // في الحساب: حقل المظهر فقط، بلا تغيير ختم وقت السجل (لا يمس كلمة المرور ولا غيرها)
+  const rec = myLookAccountRec(u);
+  if (rec && typeof saveToCloud === "function") {
+    rec.myLook = look;
+    saveToCloud("users", rec.id, { id: rec.id, myLook: look }, false, {
+      keepLocalStamp: true,
+    });
+  }
+  closeMyLook(true);
+  applyMyLook();
+  alert("✅ تم حفظ مظهرك. يظهر لك وحدك في كل دخول.");
+};

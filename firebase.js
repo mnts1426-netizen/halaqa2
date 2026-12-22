@@ -668,10 +668,17 @@ window.savedAppTheme = "classic";
 
 window.applyAppTheme = function (theme, persist = true) {
   const t = APP_THEMES.includes(theme) ? theme : "classic";
-  if (t === "classic") {
+  // «مظهري»: هوية المستخدم الشخصية تُعرض على جهازه بدل هوية المنصة (إلا أثناء معاينة المدير
+  // لهوية المنصة في الإعدادات). هوية المنصة المحفوظة نفسها لا تتغير
+  let shown = t;
+  if (!window.previewAppThemeValue && typeof window.getMyLookShownTheme === "function") {
+    const mine = window.getMyLookShownTheme();
+    if (mine && APP_THEMES.includes(mine)) shown = mine;
+  }
+  if (shown === "classic") {
     document.documentElement.removeAttribute("data-app-theme");
   } else {
-    document.documentElement.setAttribute("data-app-theme", t);
+    document.documentElement.setAttribute("data-app-theme", shown);
   }
   if (persist) {
     window.savedAppTheme = t;
@@ -710,7 +717,7 @@ function watchAppTheme() {
 }
 
 // رقم إصدار هذه النسخة: يجب أن يطابق ما في ملف version.json المرفوع معها
-const APP_BUILD_VERSION = "2026-12-22-01";
+const APP_BUILD_VERSION = "2026-12-22-02";
 window.APP_BUILD_VERSION = APP_BUILD_VERSION;
 
 // مقارنة رقمين بصيغة السنة-الشهر-اليوم-الرقم: موجب إن كان الأول أحدث
@@ -980,13 +987,26 @@ function migrateAllPasswordsRoleBased() {
       if (stu.status === "pending") return;
       let userRec = (window.appStore.users || []).find((u) => u.id === stu.id);
       if (!userRec) {
+        // حساب قديم بمعرّف آخر واسم مستخدمه رقم الهوية: تُنقل كلمة مروره بدل 1111 (كان الطالب
+        // يفقد كلمة مروره التي غيّرها لأن الدخول صار يقارن بالحساب الجديد)
+        const legacyNat = String(stu.nationalId || "").trim();
+        const legacyRec = legacyNat
+          ? (window.appStore.users || []).find(
+              (u) =>
+                u &&
+                !u._localSeed &&
+                (u.role === "student" || u.role === SAFE_ROLES.STUDENT) &&
+                String(u.username || "").trim() === legacyNat &&
+                u.pass,
+            )
+          : null;
         userRec = {
           id: stu.id,
           name: stu.name,
           phone: stu.phone || stu.parentPhone,
           role: "student",
           username: stu.nationalId || stu.phone || stu.id,
-          pass: "1111",
+          pass: (legacyRec && String(legacyRec.pass)) || "1111",
           status: stu.status || "active",
           createdAt: stu.createdAt || Date.now(),
         };
@@ -2234,6 +2254,13 @@ window.startStudentScopedSync = async function (user) {
     };
     takeServerDoc("students", stuDoc);
     takeServerDoc("users", userDoc);
+    if (typeof window.onStudentAccountLoaded === "function") {
+      try {
+        window.onStudentAccountLoaded();
+      } catch (e) {
+        console.warn(e);
+      }
+    }
     mergeCloudItemsIntoLocal(
       "circles",
       circlesSnap.docs.map(cloudDocToLocalItem),
@@ -2384,6 +2411,187 @@ window.tryCloudStudentLookupThenRetry = function (identifier, retry) {
     retry();
   })();
   return true;
+};
+
+// ==========================================================================
+// كلمة مرور الطالب. الحساب المعتمد هو سجل users الذي معرّفه = معرّف الطالب، ولا يُعتمد غيره إلا
+// إن لم يوجد: السجلات القديمة المرتبطة برقم الهوية (اسم المستخدم = رقم الهوية)، ثم بالجوال إن لم
+// يوجد شيء (الإخوة يشتركون أحياناً في جوال ولي الأمر فكان الطالب يُطابَق بحساب أخيه).
+// سبب أن كلمة المرور كانت "لا تتغير": الدخول كان يقارن بأول سجل يطابق (قد يكون سجلاً قديماً
+// برقم 1111)، وبنسخة الجهاز وإن كانت قديمة، والحفظ كان يُعلن النجاح قبل تأكيد الخادم.
+// ==========================================================================
+const STUDENT_DEFAULT_PASS = "1111";
+const WEAK_STUDENT_PASSWORDS = ["1111", "1234"];
+window.STUDENT_DEFAULT_PASS = STUDENT_DEFAULT_PASS;
+window.WEAK_STUDENT_PASSWORDS = WEAK_STUDENT_PASSWORDS;
+
+function isStudentAccountRole(u) {
+  return !u.role || u.role === SAFE_ROLES.STUDENT || u.role === "student";
+}
+
+window.getStudentAccountRecs = function (stu) {
+  if (!stu || !stu.id) return [];
+  const users = (window.appStore && window.appStore.users) || [];
+  const sid = String(stu.id);
+  const nat = String(stu.nationalId || "").trim();
+  const canon = users.find((u) => u && !u._localSeed && String(u.id) === sid);
+  let others = nat
+    ? users.filter(
+        (u) =>
+          u &&
+          u !== canon &&
+          !u._localSeed &&
+          String(u.id) !== sid &&
+          isStudentAccountRole(u) &&
+          String(u.username || "").trim() === nat,
+      )
+    : [];
+  if (!canon && !others.length) {
+    const ph = String(stu.phone || "").trim();
+    if (ph)
+      others = users.filter(
+        (u) =>
+          u &&
+          !u._localSeed &&
+          isStudentAccountRole(u) &&
+          String(u.username || "").trim() === ph,
+      );
+  }
+  return canon ? [canon].concat(others) : others;
+};
+
+function canonicalStudentAccount(stu, recs) {
+  return recs.find((r) => String(r.id) === String(stu.id)) || null;
+}
+
+window.studentPasswordMatches = function (stu, passVal) {
+  const p = String(passVal || "");
+  const recs = window.getStudentAccountRecs(stu);
+  if (!recs.length) return p === STUDENT_DEFAULT_PASS;
+  const canon = canonicalStudentAccount(stu, recs);
+  if (canon) return String(canon.pass || STUDENT_DEFAULT_PASS) === p;
+  return recs.some((r) => String(r.pass || STUDENT_DEFAULT_PASS) === p);
+};
+
+// true = كلمة مروره الافتراضية/الضعيفة فيجب تغييرها، false = غيّرها، null = لا يُعرف بعد (لا سجل في الجهاز)
+window.studentNeedsPasswordChange = function (stu) {
+  const recs = window.getStudentAccountRecs(stu);
+  if (!recs.length) return null;
+  const rec = canonicalStudentAccount(stu, recs) || recs[0];
+  return WEAK_STUDENT_PASSWORDS.includes(
+    String(rec.pass || STUDENT_DEFAULT_PASS),
+  );
+};
+
+// قبل التحقق من كلمة مرور الطالب: يُقرأ حسابه من الخادم نفسه (قراءة واحدة غالباً) فلا تُقارن
+// بنسخة جهاز قديمة. بلا اتصال: تبقى نسخة الجهاز كما هي. لا يُكتب أي شيء في الخادم
+window.refreshStudentAccountFromServer = async function (stu) {
+  if (!dbFirestore || !stu || !stu.id) return false;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  const sid = String(stu.id);
+  const nat = String(stu.nationalId || "").trim();
+  let timer = null;
+  const withTimeout = (p) =>
+    Promise.race([
+      p,
+      new Promise((_, rej) => {
+        timer = setTimeout(() => rej(new Error("timeout")), 7000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  try {
+    const col = dbFirestore.collection("users");
+    const items = [];
+    const doc = await withTimeout(col.doc(sid).get({ source: "server" }));
+    if (doc.exists) {
+      items.push(cloudDocToLocalItem(doc));
+    } else if (nat) {
+      const snap = await withTimeout(
+        col.where("username", "==", nat).get({ source: "server" }),
+      );
+      snap.docs.forEach((d) => items.push(cloudDocToLocalItem(d)));
+    }
+    if (!Array.isArray(window.appStore.users)) window.appStore.users = [];
+    items.forEach((item) => {
+      if (!item || !item.id || window.isDocTombstoned("users", item.id)) return;
+      const idx = window.appStore.users.findIndex(
+        (u) => u && String(u.id) === String(item.id),
+      );
+      if (idx > -1) {
+        const cur = window.appStore.users[idx];
+        const merged = cur && cur._localSeed ? { ...item } : { ...cur, ...item };
+        delete merged._localSeed;
+        window.appStore.users[idx] = merged;
+      } else {
+        window.appStore.users.push(item);
+      }
+    });
+    if (items.length) saveLocalStore();
+    return true;
+  } catch (e) {
+    console.warn("تعذّر قراءة حساب الطالب من الخادم (تُستعمل نسخة الجهاز):", e);
+    return false;
+  }
+};
+
+// حفظ كلمة مرور الطالب الجديدة: لا يُعلن النجاح إلا بعد تأكيد الخادم. تُكتب في حسابه المعتمد
+// (ويُنشأ إن لم يوجد) وفي سجلاته القديمة المعروفة في الجهاز حتى تتطابق كلها
+window.saveStudentNewPassword = async function (user, newPass) {
+  const pass = String(newPass || "").trim();
+  if (!user || !user.id || !pass) return { ok: false, reason: "invalid" };
+  if (!isFirebaseOnline || !dbFirestore) return { ok: false, reason: "offline" };
+  if (typeof navigator !== "undefined" && navigator.onLine === false)
+    return { ok: false, reason: "offline" };
+  const sid = String(user.id);
+  const stu =
+    (window.appStore.students || []).find((s) => s && String(s.id) === sid) ||
+    {};
+  const ref = { ...stu, id: sid };
+  const recs = window.getStudentAccountRecs(ref);
+  const canon = canonicalStudentAccount(ref, recs);
+  const now = Date.now();
+  const writes = [];
+  if (canon) {
+    writes.push(
+      saveToCloud("users", sid, { id: sid, pass, passChangedAt: now }),
+    );
+  } else {
+    writes.push(
+      saveToCloud("users", sid, {
+        id: sid,
+        name: stu.name || user.name || "",
+        phone: stu.phone || stu.parentPhone || user.phone || "",
+        role: "student",
+        username: stu.nationalId || stu.phone || sid,
+        pass,
+        passChangedAt: now,
+        status: "active",
+        createdAt: now,
+      }),
+    );
+  }
+  recs
+    .filter((r) => r !== canon)
+    .forEach((r) =>
+      writes.push(
+        saveToCloud("users", String(r.id), {
+          id: String(r.id),
+          pass,
+          passChangedAt: now,
+        }),
+      ),
+    );
+  let timer = null;
+  const res = await Promise.race([
+    Promise.all(writes),
+    new Promise((r) => {
+      timer = setTimeout(() => r("timeout"), 15000);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (res === "timeout") return { ok: false, reason: "timeout" };
+  if (!Array.isArray(res) || !res.every((x) => x === true))
+    return { ok: false, reason: "failed" };
+  return { ok: true };
 };
 
 // هل هذا المستند مسجّل "محذوفاً" نهائياً على هذا الجهاز؟ (شاهد حذف دائم يمنع ظهوره من جديد)

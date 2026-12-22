@@ -2894,6 +2894,10 @@ window.openModalEditStudentComprehensive = function (studentId) {
     (u) => u.id === student.id,
   );
   setVal("edit-comp-password", userRec ? userRec.pass : "1111");
+  // كلمة المرور كما ظهرت للمدير: لا تُرسل عند الحفظ إلا إن غيّرها (حتى لا تُرجع نسخة جهاز
+  // قديمة كلمة المرور التي غيّرها الطالب)
+  const compPassEl = document.getElementById("edit-comp-password");
+  if (compPassEl) compPassEl.dataset.origPass = compPassEl.value;
 
   const circleSelect = document.getElementById("edit-comp-circle");
   if (circleSelect) {
@@ -2941,15 +2945,22 @@ window.handleSaveStudentComprehensive = function (e) {
     document.getElementById("edit-comp-password")?.value || "1111"
   ).trim();
 
+  const compPassEl = document.getElementById("edit-comp-password");
+  const compPassChanged =
+    !compPassEl ||
+    compPassEl.dataset.origPass === undefined ||
+    password !== compPassEl.dataset.origPass;
   let userRec = (window.appStore?.users || []).find((u) => u.id === student.id);
   if (userRec) {
     userRec.name = student.name;
     userRec.phone = student.phone || student.parentPhone;
     userRec.username = student.nationalId || student.phone || student.id;
     userRec.status = student.status;
-    userRec.pass = password || "1111";
+    if (compPassChanged) userRec.pass = password || "1111";
+    const userRecToSave = { ...userRec };
+    if (!compPassChanged) delete userRecToSave.pass;
     if (typeof saveToCloud === "function")
-      saveToCloud("users", userRec.id, userRec);
+      saveToCloud("users", userRec.id, userRecToSave);
   } else {
     userRec = {
       id: student.id,
@@ -3429,6 +3440,8 @@ window.openModalEditUserAccount = function (userId) {
     "edit-account-password",
     user.pass || (user.role === "student" ? "1111" : "1234"),
   );
+  const accPassEl = document.getElementById("edit-account-password");
+  if (accPassEl) accPassEl.dataset.origPass = accPassEl.value;
 
   window._pendingAccountPhotoDataUrl = null;
   window._pendingAccountPhotoRemoved = false;
@@ -3477,7 +3490,13 @@ window.handleSaveUserAccount = function (e) {
     document.getElementById("edit-account-password")?.value ||
     (user.role === "student" ? "1111" : "1234")
   ).trim();
-  if (newPass) user.pass = newPass;
+  // لا تُرسل كلمة المرور إلا إن غيّرها المدير (نسخة جهازه قد تكون أقدم من تغيير صاحب الحساب)
+  const accPassEl = document.getElementById("edit-account-password");
+  const accPassChanged =
+    !accPassEl ||
+    accPassEl.dataset.origPass === undefined ||
+    newPass !== accPassEl.dataset.origPass;
+  if (newPass && accPassChanged) user.pass = newPass;
 
   if (window._pendingAccountPhotoDataUrl) {
     user.photoURL = window._pendingAccountPhotoDataUrl;
@@ -3506,7 +3525,9 @@ window.handleSaveUserAccount = function (e) {
     }
   }
 
-  if (typeof saveToCloud === "function") saveToCloud("users", user.id, user);
+  const userToSave = { ...user };
+  if (!accPassChanged) delete userToSave.pass;
+  if (typeof saveToCloud === "function") saveToCloud("users", user.id, userToSave);
   if (typeof saveLocalStore === "function") saveLocalStore();
 
   if (window.currentUser && window.currentUser.id === user.id) {
@@ -5610,9 +5631,15 @@ window.renderThemePicker = function () {
   const status = document.getElementById("app-theme-status");
   if (status) {
     const savedLabel = APP_THEME_LABELS[window.savedAppTheme] || APP_THEME_LABELS.classic;
+    const mineNote =
+      !window.previewAppThemeValue &&
+      typeof window.getMyLookShownTheme === "function" &&
+      window.getMyLookShownTheme()
+        ? " · جهازك يعرض «مظهري» الخاص بك"
+        : "";
     status.textContent = window.previewAppThemeValue
       ? `معاينة على جهازك فقط — المطبَّقة للجميع الآن: ${savedLabel}`
-      : `المطبَّقة للجميع الآن: ${savedLabel}`;
+      : `المطبَّقة للجميع الآن: ${savedLabel}${mineNote}`;
   }
 };
 

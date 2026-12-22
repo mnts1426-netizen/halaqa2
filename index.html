@@ -42,11 +42,47 @@
       defer
     ></script>
     <!-- ملف التنسيقات -->
-    <link rel="stylesheet" href="style.css?v=2026-12-22-01" />
+    <link rel="stylesheet" href="style.css?v=2026-12-22-02" />
     <!-- تطبيق هوية المنصة المحفوظة قبل رسم الصفحة (تفادياً لوميض الهوية الافتراضية) -->
     <script>
       try {
         var savedAppTheme = localStorage.getItem("HALAQAT_APP_THEME");
+        var shownAppTheme = savedAppTheme;
+        // «مظهري» للمستخدم الداخل على هذا الجهاز: يُطبَّق قبل رسم الصفحة
+        var myLookNow = null;
+        try {
+          myLookNow = JSON.parse(localStorage.getItem("HALAQA2_MY_LOOK_ACTIVE") || "null");
+        } catch (e2) {}
+        if (myLookNow && typeof myLookNow === "object") {
+          var myDark = false;
+          try {
+            myDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          } catch (e3) {}
+          if (myLookNow.mode === "night" || (myLookNow.mode === "auto" && myDark))
+            shownAppTheme = "night";
+          else if (myLookNow.theme) shownAppTheme = myLookNow.theme;
+          var myFonts = {
+            plex: '"IBM Plex Sans Arabic", "Tajawal", sans-serif',
+            tajawal: '"Tajawal", "Cairo", sans-serif',
+            cairo: '"Cairo", "Tajawal", sans-serif',
+            amiri: '"Amiri", "Cairo", serif',
+          };
+          var myRoot = document.documentElement;
+          if (myFonts[myLookNow.font])
+            myRoot.style.setProperty("--font-family", myFonts[myLookNow.font]);
+          if (myLookNow.size && Number(myLookNow.size) !== 100)
+            myRoot.style.fontSize = Number(myLookNow.size) + "%";
+          var myRad = {
+            sharp: ["4px", "6px", "8px"],
+            round: ["14px", "22px", "28px"],
+          }[myLookNow.radius];
+          if (myRad) {
+            myRoot.style.setProperty("--radius-sm", myRad[0]);
+            myRoot.style.setProperty("--radius-md", myRad[1]);
+            myRoot.style.setProperty("--radius-lg", myRad[2]);
+          }
+          if (myLookNow.density === "dense") myRoot.classList.add("my-look-dense");
+        }
         if (
           [
             "islamic",
@@ -57,9 +93,9 @@
             "olive",
             "burgundy",
             "huda",
-          ].indexOf(savedAppTheme) !== -1
+          ].indexOf(shownAppTheme) !== -1
         ) {
-          document.documentElement.setAttribute("data-app-theme", savedAppTheme);
+          document.documentElement.setAttribute("data-app-theme", shownAppTheme);
         }
       } catch (e) {}
     </script>
@@ -4050,6 +4086,14 @@
         </div>
         <form id="form-edit-my-profile" onsubmit="handleSaveMyProfile(event)">
           <div class="modal-body">
+            <button
+              type="button"
+              class="btn btn-outline-brown"
+              style="width: 100%; margin-bottom: 1rem"
+              onclick="closeModal('modal-edit-my-profile'); openMyLook();"
+            >
+              🎨 مظهري: الألوان والخط وحجمه
+            </button>
             <div class="form-group">
               <label>صورة الحساب</label>
               <div style="display: flex; align-items: center; gap: 1rem">
@@ -4781,12 +4825,12 @@
     </div>
 
     <!-- ملفات النظام البرمجية -->
-    <script src="config.js?v=2026-12-22-01"></script>
-    <script src="firebase.js?v=2026-12-22-01"></script>
-    <script src="tasmeea.js?v=2026-12-22-01"></script>
-    <script src="admin.js?v=2026-12-22-01"></script>
-    <script src="reports.js?v=2026-12-22-01"></script>
-    <script src="app.js?v=2026-12-22-01"></script>
-    <script src="pwa-notifications.js?v=2026-12-22-01"></script>
+    <script src="config.js?v=2026-12-22-02"></script>
+    <script src="firebase.js?v=2026-12-22-02"></script>
+    <script src="tasmeea.js?v=2026-12-22-02"></script>
+    <script src="admin.js?v=2026-12-22-02"></script>
+    <script src="reports.js?v=2026-12-22-02"></script>
+    <script src="app.js?v=2026-12-22-02"></script>
+    <script src="pwa-notifications.js?v=2026-12-22-02"></script>
   </body>
 </html>
