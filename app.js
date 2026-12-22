@@ -290,13 +290,19 @@ window.handleLoginFormSubmit = function (e) {
     userVal === "المدير" ||
     userVal === "صالح ال ناشع"
   ) {
-    const adminUser = (window.appStore?.users || []).find(
+    // عند وجود أكثر من حساب مدير: يُختار الحساب المطابق لاسم المستخدم المكتوب أولاً، ثم الحساب
+    // الرئيسي (123456)، ولا يُؤخذ أول حساب مدير في القائمة (قد يكون حساب مدير آخر)
+    const adminCandidates = (window.appStore?.users || []).filter(
       (u) =>
         !u._localSeed &&
         (u.username === "123456" ||
           u.username === "admin" ||
           u.role === window.ROLES.ADMIN),
     );
+    const adminUser =
+      adminCandidates.find((u) => String(u.username) === userVal) ||
+      adminCandidates.find((u) => u.username === "123456" || u.username === "admin") ||
+      adminCandidates[0];
 
     // جهاز بياناته غير موثوقة (جديد أو جوال ولي أمر) أو لا يوجد فيه إلا الحساب الافتراضي:
     // يُتحقق من الحساب في الخادم نفسه، ولا يُقبل الرقم الافتراضي 1234
@@ -3890,4 +3896,781 @@ window.tasmRatingBadgeHtml = function (tasm, section) {
         ? "#b78103"
         : "#c62828";
   return `<span class="badge" style="background:${color}; color:#fff;">${escapeHtml(v)}</span>`;
+};
+
+// ==========================================================================
+// «الصلاحيات» (وافق عليها صاحب البرنامج 2026-12-22): المدير يحدد لكل حساب ما يفتحه ويعمله.
+// - من لا صلاحيات له يبقى على وضعه الحالي تماماً (لا يتغيّر شيء).
+// - معلم أو الموظف: كل صلاحية تفتح له قسمها كما يراه المدير (داخل ذلك القسم فقط).
+// - المدير الآخر: يبقى كاملاً، أو يُقيَّد بما يُختار له. لا يعدّل أحد صلاحياته بنفسه، ويبقى
+//   دائماً مدير واحد كامل على الأقل.
+// تُحفظ في حساب الشخص نفسه: users/{id}.perms (بالدمج، فلا يُمس أي حقل آخر في الحساب).
+// ==========================================================================
+window.PERM_DEFS = [
+  { key: "students", label: "إدارة الطلاب: الإضافة والقبول والنقل والأرشفة" },
+  { key: "circles", label: "إدارة الحلقات" },
+  { key: "teachers", label: "إدارة المعلمين وحساباتهم" },
+  { key: "attendance", label: "تحضير الطلاب لكل الحلقات" },
+  { key: "teacherAttendance", label: "تحضير المعلمين" },
+  { key: "tasmeea", label: "التسميع لكل الحلقات وإلغاء الاعتماد" },
+  { key: "tests", label: "الاختبارات" },
+  { key: "tamayuz", label: "التميز وشاشة العرض" },
+  { key: "reports", label: "التقارير" },
+  { key: "payroll", label: "المسير", levels: true },
+  { key: "finance", label: "الإيرادات والمصروفات" },
+  { key: "notifications", label: "الإشعارات والرسائل لكل الحسابات" },
+  { key: "accounts", label: "الحسابات وكلمات المرور" },
+  { key: "settings", label: "الإعدادات والهوية والنسخة الاحتياطية" },
+];
+
+// برنامج النساء: المسير للمديرة فقط، فيُعرض لصاحبة «الاطلاع» كما تراه المديرة لكن بلا خانات تعديل
+const PAYROLL_VIEW_ELEV = false;
+
+const PERM_VIEWS = {
+  "view-circles": ["circles", "students", "teachers", "teacherAttendance"],
+  "view-attendance": ["attendance"],
+  "view-tasmeea": ["tasmeea"],
+  "view-tasmeea-kashf": ["tasmeea"],
+  "view-tests": ["tests"],
+  "view-screen": ["tamayuz"],
+  "view-reports": ["reports"],
+  "view-finance": ["finance", "payroll"],
+  "view-notifications": ["notifications"],
+  "view-accounts": ["accounts"],
+  "view-settings": ["settings"],
+};
+
+function permRealRole() {
+  const u = window.currentUser;
+  if (!u) return "";
+  return u.__realRole || u.role || "";
+}
+
+function permUserRecord() {
+  const u = window.currentUser;
+  if (!u) return null;
+  const users = window.appStore?.users || [];
+  return (
+    (u.userId && users.find((x) => String(x.id) === String(u.userId))) ||
+    users.find((x) => String(x.id) === String(u.id)) ||
+    u
+  );
+}
+
+function isMyUserRecord(rec) {
+  const u = window.currentUser;
+  if (!u || !rec) return false;
+  return String(rec.id) === String(u.id) || (u.userId && String(rec.id) === String(u.userId));
+}
+
+function currentUserPerms() {
+  const r = permUserRecord();
+  const p = r && r.perms;
+  return p && typeof p === "object" && !Array.isArray(p) ? p : null;
+}
+
+function permValueGranted(v, level) {
+  if (level === "edit") return v === true || v === "edit";
+  return v === true || v === "view" || v === "edit";
+}
+
+window.isRestrictedAdmin = function () {
+  const p = currentUserPerms();
+  return permRealRole() === "admin" && Boolean(p && p.restricted);
+};
+
+window.hasPerm = function (key, level) {
+  const role = permRealRole();
+  const p = currentUserPerms();
+  if (role === "admin") {
+    if (!p || !p.restricted) return true;
+    return permValueGranted(p[key], level);
+  }
+  if (role === "teacher") return Boolean(p) && permValueGranted(p[key], level);
+  return false;
+};
+
+function teacherHasAnyPerm() {
+  if (permRealRole() !== "teacher") return false;
+  const p = currentUserPerms();
+  return Boolean(p) && PERM_DEFS.some((d) => permValueGranted(p[d.key]));
+}
+
+// هل يعمل معلم في هذا القسم كما يعمل المدير؟
+function permElevatesView(viewId) {
+  if (permRealRole() !== "teacher") return false;
+  if (viewId === "view-finance")
+    return hasPerm("finance") || hasPerm("payroll", PAYROLL_VIEW_ELEV ? undefined : "edit");
+  const keys = PERM_VIEWS[viewId];
+  return Boolean(keys) && keys.some((k) => hasPerm(k));
+}
+
+function permAllowsView(viewId) {
+  const keys = PERM_VIEWS[viewId];
+  return Boolean(keys) && keys.some((k) => hasPerm(k));
+}
+
+// --- رفع الدور مؤقتاً داخل القسم المسموح فقط (لا يُحفظ أبداً في الجلسة) ---
+let __permElev = 0;
+let __permSuppress = 0;
+
+function installPermRoleGetter(user) {
+  if (!user || user.__permGetter) return;
+  const real = user.role;
+  Object.defineProperty(user, "__realRole", {
+    value: real,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(user, "role", {
+    get() {
+      return __permElev > 0 && __permSuppress === 0 && this.__realRole === "teacher"
+        ? "admin"
+        : this.__realRole;
+    },
+    set(v) {
+      this.__realRole = v;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  // أي حفظ للجلسة (JSON) يحفظ الدور الحقيقي دائماً
+  Object.defineProperty(user, "toJSON", {
+    value() {
+      const o = {};
+      Object.keys(this).forEach((k) => {
+        o[k] = this[k];
+      });
+      o.role = this.__realRole;
+      return o;
+    },
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(user, "__permGetter", {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+}
+
+window.withPermElevation = function (viewId, fn) {
+  if (!permElevatesView(viewId)) return fn();
+  __permElev++;
+  try {
+    return fn();
+  } finally {
+    __permElev--;
+  }
+};
+
+function withoutPermElevation(fn) {
+  __permSuppress++;
+  try {
+    return fn();
+  } finally {
+    __permSuppress--;
+  }
+}
+
+function permEventView(target) {
+  if (!target || !target.closest) return null;
+  if (target.closest(".sidebar, #mobile-bottom-nav, .top-header")) return null;
+  const sec = target.closest(".content-view");
+  if (sec) return sec.id;
+  const active = document.querySelector(".content-view.active");
+  return active ? active.id : null;
+}
+
+["pointerdown", "mousedown", "click", "change", "input", "submit", "keydown", "keyup"].forEach(
+  (type) => {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (!window.currentUser || !teacherHasAnyPerm()) return;
+        const view = permEventView(e.target);
+        if (!view || !permElevatesView(view)) return;
+        __permElev++;
+        let done = false;
+        const end = () => {
+          if (done) return;
+          done = true;
+          __permElev--;
+        };
+        window.addEventListener(type, end, { once: true });
+        setTimeout(end, 0);
+      },
+      true,
+    );
+  },
+);
+
+// دوال رسم كل قسم: تُرسم كما يراها المدير لصاحب الصلاحية (حتى لو رُسمت بعد تحميل متأخر)
+const PERM_RENDER_FNS = {
+  "view-circles": [
+    "renderCirclesCards",
+    "renderTeachersTable",
+    "renderStudentsTable",
+    "renderTeachersAttendanceTable",
+    "switchComplexSection",
+    "switchTeacherSubTab",
+  ],
+  "view-attendance": ["renderAttendanceTable"],
+  "view-tasmeea": ["renderTasmeeaStudents"],
+  "view-tasmeea-kashf": ["renderTasmeeaKashfStudents"],
+  "view-tests": ["renderTestsTable"],
+  "view-screen": ["renderScreenView", "renderTamayuzControlCard"],
+  "view-finance": ["renderFinanceReports", "switchFinanceSubTab"],
+  "view-notifications": ["renderNotificationsView"],
+  "view-accounts": ["renderAccountsTable"],
+  "view-settings": ["renderThemePicker", "renderStaffRolesCard", "renderBackupStatus"],
+};
+
+function wrapPermRenderFns() {
+  if (window.__permRenderWrapped) return;
+  window.__permRenderWrapped = true;
+  Object.keys(PERM_RENDER_FNS).forEach((view) => {
+    PERM_RENDER_FNS[view].forEach((name) => {
+      const orig = window[name];
+      if (typeof orig !== "function") return;
+      window[name] = function (...args) {
+        return withPermElevation(view, () => orig.apply(this, args));
+      };
+    });
+  });
+  // المسير: يُرسم للتعديل فقط لمن له «تعديل المسير»، و«الاطلاع» يراه بلا خانات تعديل
+  const origPayroll = window.renderPayrollTable;
+  if (typeof origPayroll === "function") {
+    window.renderPayrollTable = function (...args) {
+      if (permRealRole() === "teacher" && hasPerm("payroll") && !hasPerm("payroll", "edit")) {
+        if (!PAYROLL_VIEW_ELEV) return withoutPermElevation(() => origPayroll.apply(this, args));
+        __permElev++;
+        let res;
+        try {
+          res = origPayroll.apply(this, args);
+        } finally {
+          __permElev--;
+        }
+        document
+          .querySelectorAll("#payroll-tbody input, #payroll-tbody select, #payroll-tbody button")
+          .forEach((el) => {
+            el.disabled = true;
+          });
+        return res;
+      }
+      return withPermElevation("view-finance", () => origPayroll.apply(this, args));
+    };
+  }
+  const origSyncReports = window.syncNewReportOptions;
+  if (typeof origSyncReports === "function") {
+    window.syncNewReportOptions = function (...args) {
+      const res = origSyncReports.apply(this, args);
+      try {
+        syncPermReportOptions();
+      } catch (e) {}
+      return res;
+    };
+  }
+  // برنامج النساء: المسير يُنزَّل عند فتح قسمه لمن له صلاحية المسير (اطلاعاً أو تعديلاً)
+  const origOnDemand = window.refreshOnDemandCollections;
+  if (typeof origOnDemand === "function") {
+    window.refreshOnDemandCollections = function (viewId, ...rest) {
+      if (viewId === "view-finance" && permRealRole() === "teacher" && hasPerm("payroll")) {
+        __permElev++;
+        try {
+          return origOnDemand.call(this, viewId, ...rest);
+        } finally {
+          __permElev--;
+        }
+      }
+      return origOnDemand.call(this, viewId, ...rest);
+    };
+  }
+  const origAdjust = window.adjustSidebarAndViewsForRole;
+  if (typeof origAdjust === "function") {
+    window.adjustSidebarAndViewsForRole = function (...args) {
+      const res = withoutPermElevation(() => origAdjust.apply(this, args));
+      try {
+        applyUserPermissions();
+      } catch (e) {
+        console.warn(e);
+      }
+      return res;
+    };
+  }
+  ["savePayrollField", "openPayrollExtraDays", "setPayrollExtraApproval"].forEach((name) => {
+    const orig = window[name];
+    if (typeof orig !== "function") return;
+    window[name] = function (...args) {
+      if (hasPerm("payroll") && !hasPerm("payroll", "edit")) {
+        alert("⚠️ صلاحيتك في المسير: الاطلاع فقط.");
+        return;
+      }
+      return orig.apply(this, args);
+    };
+  });
+}
+
+// --- إظهار الأقسام المسموحة وإخفاء غيرها ---
+function permSetDisplay(el, show, shownValue) {
+  if (!el) return;
+  el.style.display = show ? (shownValue === undefined ? "" : shownValue) : "none";
+}
+
+window.applyUserPermissions = function () {
+  const user = window.currentUser;
+  wrapPermRenderFns();
+  ensurePermissionsNavAndView();
+  const role = permRealRole();
+  const permNav = document.getElementById("nav-permissions-link");
+  permSetDisplay(permNav, role === "admin" && !isRestrictedAdmin(), "flex");
+  if (!user) return;
+
+  if (role === "teacher" && teacherHasAnyPerm()) installPermRoleGetter(user);
+
+  if (role === "teacher") {
+    // روابط المدير فقط: تظهر للقسم المسموح وتبقى مخفية لغيره (روابط المعلم المعتادة لا تُمس)
+    Object.keys(PERM_VIEWS).forEach((view) => {
+      if (view === "view-finance") {
+        const fin = typeof isFinanceTeacherUser === "function" && isFinanceTeacherUser();
+        permSetDisplay(
+          document.getElementById("nav-finance-link"),
+          permAllowsView(view) || fin,
+          "flex",
+        );
+        return;
+      }
+      const link = document.querySelector(
+        `.sidebar .nav-link.nav-admin-only[data-target="${view}"]`,
+      );
+      if (link) permSetDisplay(link, permAllowsView(view), "flex");
+    });
+    // عناصر المدير داخل الأقسام المسموحة تظهر، وفي غيرها تبقى مخفية كما هي
+    Object.keys(PERM_VIEWS).forEach((view) => {
+      const sec = document.getElementById(view);
+      if (!sec) return;
+      const show = permElevatesView(view);
+      sec.querySelectorAll(".nav-admin-only").forEach((el) => {
+        if (el.tagName === "OPTION") return;
+        permSetDisplay(el, show);
+      });
+    });
+    if (teacherHasAnyPerm()) {
+      const msgWrap = document.getElementById("msg-recipient-wrapper");
+      if (msgWrap && hasPerm("notifications")) permSetDisplay(msgWrap, true);
+    }
+  } else if (role === "admin" && isRestrictedAdmin()) {
+    Object.keys(PERM_VIEWS).forEach((view) => {
+      const link = document.querySelector(`.sidebar .nav-link[data-target="${view}"]`);
+      permSetDisplay(link, permAllowsView(view), "flex");
+    });
+    permSetDisplay(
+      document.querySelector('.sidebar .nav-link[data-target="view-remote-tasmeea"]'),
+      false,
+    );
+  }
+  syncPermReportOptions();
+};
+
+function syncPermReportOptions() {
+  const sel = document.getElementById("report-type-select");
+  if (!sel || !window.currentUser) return;
+  if (!sel.__permSyncBound) {
+    sel.__permSyncBound = true;
+    ["focus", "pointerdown", "mousedown", "touchstart", "change"].forEach((t) =>
+      sel.addEventListener(t, () => {
+        try {
+          syncPermReportOptions();
+        } catch (e) {}
+      }),
+    );
+  }
+  const role = permRealRole();
+  const restricted = role === "admin" && isRestrictedAdmin();
+  const teacherPerms = role === "teacher" && teacherHasAnyPerm();
+  if (!restricted && !teacherPerms) return;
+  const setOpt = (o, show) => {
+    if (!o) return;
+    o.hidden = !show;
+    o.disabled = !show;
+    if (!show && o.selected) sel.selectedIndex = 0;
+  };
+  if (teacherPerms) {
+    sel.querySelectorAll("option.nav-admin-only").forEach((o) => setOpt(o, hasPerm("reports")));
+  }
+  const origPayroll = withoutPermElevation(
+    () => typeof canSeePayrollReport === "function" && canSeePayrollReport(),
+  );
+  setOpt(
+    sel.querySelector('option[value="payroll_report"]'),
+    hasPerm("payroll") || (role === "teacher" && origPayroll),
+  );
+  setOpt(sel.querySelector('option[value="teacher_attendance"]'), hasPerm("teacherAttendance"));
+  setOpt(sel.querySelector('option[value="finance_report"]'), hasPerm("finance"));
+}
+
+// أقسام «إدارة الدار/المجمع» وتبويبات المالية حسب الصلاحية (للمقيَّد فقط)
+function adjustPermittedViewUi(viewId) {
+  const role = permRealRole();
+  const limited =
+    (role === "teacher" && currentUserPerms()) || (role === "admin" && isRestrictedAdmin());
+  if (!limited) return;
+  if (viewId === "view-circles") {
+    const can = {
+      circles: hasPerm("circles"),
+      teachers: hasPerm("teachers") || hasPerm("teacherAttendance"),
+      students: hasPerm("students"),
+    };
+    Object.keys(can).forEach((k) =>
+      permSetDisplay(document.getElementById(`hub-btn-${k}`), can[k]),
+    );
+    const visible = (k) => {
+      const sec = document.getElementById(`sec-complex-${k}`);
+      return sec && sec.style.display !== "none" && !sec.classList.contains("style-hidden");
+    };
+    const current = ["circles", "teachers", "students"].find(visible);
+    if (!current || !can[current]) {
+      const first = ["circles", "teachers", "students"].find((k) => can[k]);
+      if (first && typeof switchComplexSection === "function") switchComplexSection(first);
+    }
+    const canList = hasPerm("teachers");
+    const canAtt = hasPerm("teacherAttendance");
+    permSetDisplay(document.getElementById("tab-btn-teachers-list"), canList);
+    permSetDisplay(document.getElementById("tab-btn-teachers-attendance"), canAtt);
+    const listBox = document.getElementById("box-teachers-list-table");
+    if (!canList && canAtt && listBox && !listBox.classList.contains("style-hidden")) {
+      if (typeof switchTeacherSubTab === "function") switchTeacherSubTab("attendance");
+    }
+    if (canList && !canAtt && typeof switchTeacherSubTab === "function") {
+      const attBox = document.getElementById("box-teachers-attendance-table");
+      if (attBox && !attBox.classList.contains("style-hidden")) switchTeacherSubTab("list");
+    }
+  }
+  if (viewId === "view-finance") {
+    const canFin = hasPerm("finance");
+    const canPay = hasPerm("payroll");
+    permSetDisplay(document.getElementById("tab-btn-finance-reports"), canFin);
+    permSetDisplay(document.getElementById("tab-btn-finance-payroll"), canPay);
+    const boxReports = document.getElementById("box-finance-reports");
+    if (!canFin && canPay && typeof switchFinanceSubTab === "function") {
+      if (!boxReports || boxReports.style.display !== "none") switchFinanceSubTab("payroll");
+    }
+    if (canFin && !canPay && typeof switchFinanceSubTab === "function") {
+      const boxPay = document.getElementById("box-finance-payroll");
+      if (boxPay && boxPay.style.display !== "none") switchFinanceSubTab("reports");
+    }
+  }
+}
+
+(function () {
+  const origNavigate = window.navigateTo;
+  if (typeof origNavigate === "function") {
+    window.navigateTo = function (viewId) {
+      if (window.currentUser) {
+        try {
+          applyUserPermissions();
+        } catch (e) {
+          console.warn(e);
+        }
+        if (isRestrictedAdmin() && PERM_VIEWS[viewId] && !permAllowsView(viewId)) {
+          alert("⚠️ ليست لديك صلاحية هذا القسم.");
+          return;
+        }
+        if (isRestrictedAdmin() && (viewId === "view-remote-tasmeea" || viewId === "view-permissions")) {
+          alert("⚠️ ليست لديك صلاحية هذا القسم.");
+          return;
+        }
+      }
+      const elevateNav =
+        viewId === "view-finance"
+          ? permRealRole() === "teacher" && (hasPerm("finance") || hasPerm("payroll"))
+          : permElevatesView(viewId);
+      let res;
+      if (elevateNav) {
+        __permElev++;
+        try {
+          res = origNavigate(viewId);
+        } finally {
+          __permElev--;
+        }
+      } else res = origNavigate(viewId);
+      try {
+        adjustPermittedViewUi(viewId);
+        if (viewId === "view-permissions") renderPermissionsView();
+      } catch (e) {
+        console.warn(e);
+      }
+      return res;
+    };
+  }
+  const origRefresh = window.refreshActiveView;
+  if (typeof origRefresh === "function") {
+    window.refreshActiveView = function (viewId) {
+      const res = withPermElevation(viewId, () => origRefresh(viewId));
+      try {
+        if (window.currentUser) {
+          applyUserPermissions();
+          adjustPermittedViewUi(viewId);
+          if (viewId === "view-permissions") renderPermissionsView();
+        }
+      } catch (e) {
+        console.warn(e);
+      }
+      return res;
+    };
+  }
+})();
+
+// --- صفحة «الصلاحيات» (للمدير الكامل فقط) ---
+function ensurePermissionsNavAndView() {
+  if (!document.getElementById("view-permissions")) {
+    const settingsView = document.getElementById("view-settings");
+    if (settingsView && settingsView.parentElement) {
+      const sec = document.createElement("section");
+      sec.id = "view-permissions";
+      sec.className = "content-view";
+      settingsView.parentElement.insertBefore(sec, settingsView);
+    }
+  }
+  if (!document.getElementById("nav-permissions-link")) {
+    const accLink = document.querySelector('.sidebar .nav-link[data-target="view-accounts"]');
+    if (accLink) {
+      const a = document.createElement("a");
+      a.href = "#";
+      a.id = "nav-permissions-link";
+      a.className = "nav-link";
+      a.dataset.target = "view-permissions";
+      a.style.display = "none";
+      a.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>الصلاحيات</span>`;
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateTo("view-permissions");
+      });
+      accLink.after(a);
+    }
+  }
+}
+
+function permRoleLabel(u) {
+  if (u.role === "admin") return "مدير";
+  const t = (window.appStore?.teachers || []).find(
+    (x) => x.userId === u.id || x.id === u.teacherId || (u.username && x.phone === u.username),
+  );
+  const job = t && typeof getTeacherJobRole === "function" ? getTeacherJobRole(t) : "";
+  return job || "معلم";
+}
+
+function permSummaryChips(u) {
+  const p = u.perms && typeof u.perms === "object" ? u.perms : null;
+  if (u.role === "admin" && (!p || !p.restricted))
+    return '<span class="badge badge-active">كامل الصلاحيات</span>';
+  if (!p) return '<span class="text-muted" style="font-size:0.85rem;">الوضع المعتاد</span>';
+  const chips = PERM_DEFS.filter((d) => permValueGranted(p[d.key]))
+    .map((d) => {
+      const extra = d.key === "payroll" ? (p.payroll === "view" ? " (اطلاع)" : " (تعديل)") : "";
+      return `<span class="badge" style="background:#eef2f7; color:#333; margin:2px;">${escapeHtml(d.label.split(":")[0])}${extra}</span>`;
+    })
+    .join("");
+  return (u.role === "admin" ? '<span class="badge badge-warning">مقيَّد</span> ' : "") + (chips || '<span class="text-muted" style="font-size:0.85rem;">بلا صلاحيات إضافية</span>');
+}
+
+window.renderPermissionsView = function () {
+  const sec = document.getElementById("view-permissions");
+  if (!sec) return;
+  if (permRealRole() !== "admin" || isRestrictedAdmin()) {
+    sec.innerHTML = '<div class="card p-4 text-center text-muted">هذه الصفحة للمدير فقط.</div>';
+    return;
+  }
+  const me = window.currentUser;
+  const users = (window.appStore?.users || [])
+    .filter((u) => (u.role === "admin" || u.role === "teacher") && u.status !== "deleted")
+    .sort((a, b) => {
+      if (a.role !== b.role) return a.role === "admin" ? -1 : 1;
+      return String(a.name || "").localeCompare(String(b.name || ""), "ar");
+    });
+  const rows = users
+    .map((u, i) => {
+      const self = isMyUserRecord(u);
+      return `<tr>
+        <td style="text-align:center;">${i + 1}</td>
+        <td style="font-weight:800;">${escapeHtml(u.name || "")}${u.status === "suspended" ? ' <span class="badge badge-danger">موقوف</span>' : ""}</td>
+        <td>${escapeHtml(permRoleLabel(u))}</td>
+        <td>${permSummaryChips(u)}</td>
+        <td style="text-align:center;">${self ? '<span class="text-muted" style="font-size:0.85rem;">حسابك</span>' : `<button class="btn btn-outline-brown btn-sm" onclick="openPermissionsEditor('${escapeHtml(String(u.id))}')">✏️ تعديل</button>`}</td>
+      </tr>`;
+    })
+    .join("");
+  sec.innerHTML = `
+    <div class="card mb-3">
+      <div class="card-header flex-between" style="flex-wrap:wrap; gap:0.5rem;">
+        <div>
+          <h2 style="font-size:1.4rem; font-weight:800; color:var(--primary-brown); margin:0;">🔐 الصلاحيات</h2>
+          <small class="text-muted">حدد لكل شخص ما يفتحه ويعمله. من لا تعطيه شيئاً يبقى على وضعه المعتاد.</small>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="openAddAdminAccount()">➕ حساب مدير جديد</button>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead><tr><th style="width:45px; text-align:center;">م</th><th>الاسم</th><th>الوظيفة</th><th>الصلاحيات</th><th style="text-align:center;">إجراء</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5" class="text-center text-muted p-3">لا توجد حسابات</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>`;
+};
+
+function permOverlay(html) {
+  closePermOverlay();
+  const ov = document.createElement("div");
+  ov.id = "perm-overlay";
+  ov.style.cssText =
+    "position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:10050; display:flex; align-items:center; justify-content:center; padding:1rem;";
+  ov.innerHTML = `<div style="background:#fff; color:#222; border-radius:16px; width:100%; max-width:560px; max-height:90vh; overflow:auto; padding:1.2rem 1.3rem; box-shadow:0 20px 60px rgba(0,0,0,0.3);">${html}</div>`;
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) closePermOverlay();
+  });
+  document.body.appendChild(ov);
+}
+
+window.closePermOverlay = function () {
+  document.getElementById("perm-overlay")?.remove();
+};
+
+window.openPermissionsEditor = function (userId) {
+  if (permRealRole() !== "admin" || isRestrictedAdmin()) return;
+  const u = (window.appStore?.users || []).find((x) => String(x.id) === String(userId));
+  if (!u) return;
+  if (isMyUserRecord(u)) {
+    alert("⚠️ لا تعدّل صلاحيات حسابك بنفسك.");
+    return;
+  }
+  const p = u.perms && typeof u.perms === "object" ? u.perms : {};
+  const isAdm = u.role === "admin";
+  const restricted = isAdm && Boolean(p.restricted);
+  const items = PERM_DEFS.map((d) => {
+    if (d.levels) {
+      const v = p[d.key] === "view" ? "view" : permValueGranted(p[d.key], "edit") ? "edit" : "";
+      return `<div style="display:flex; align-items:center; gap:0.5rem; padding:0.35rem 0; border-bottom:1px dashed #eee;">
+        <span style="flex:1; font-weight:700;">${escapeHtml(d.label)}</span>
+        <select id="perm-${d.key}" class="form-control" style="width:auto;">
+          <option value="" ${v === "" ? "selected" : ""}>لا</option>
+          <option value="view" ${v === "view" ? "selected" : ""}>اطلاع فقط</option>
+          <option value="edit" ${v === "edit" ? "selected" : ""}>اطلاع وتعديل</option>
+        </select></div>`;
+    }
+    return `<label style="display:flex; align-items:center; gap:0.5rem; padding:0.35rem 0; border-bottom:1px dashed #eee; cursor:pointer;">
+      <input type="checkbox" id="perm-${d.key}" style="width:18px; height:18px;" ${permValueGranted(p[d.key]) ? "checked" : ""}>
+      <span style="font-weight:700;">${escapeHtml(d.label)}</span></label>`;
+  }).join("");
+  permOverlay(`
+    <h3 style="margin:0 0 0.2rem; font-weight:900;">🔐 صلاحيات: ${escapeHtml(u.name || "")}</h3>
+    <div class="text-muted" style="font-size:0.85rem; margin-bottom:0.8rem;">${escapeHtml(permRoleLabel(u))}</div>
+    ${
+      isAdm
+        ? `<div style="display:flex; gap:1rem; margin-bottom:0.6rem; flex-wrap:wrap;">
+            <label style="font-weight:800; cursor:pointer;"><input type="radio" name="perm-mode" value="full" ${restricted ? "" : "checked"} onchange="document.getElementById('perm-list').style.opacity=this.checked?0.4:1"> كامل الصلاحيات</label>
+            <label style="font-weight:800; cursor:pointer;"><input type="radio" name="perm-mode" value="restricted" ${restricted ? "checked" : ""} onchange="document.getElementById('perm-list').style.opacity=this.checked?1:0.4"> مقيَّد بما يلي</label>
+          </div>`
+        : `<div class="text-muted" style="font-size:0.85rem; margin-bottom:0.6rem;">كل صلاحية تفتح قسمها كاملاً كما يراه المدير. وما لا تختاره يبقى كما هو الآن.</div>`
+    }
+    <div id="perm-list" style="${isAdm && !restricted ? "opacity:0.4;" : ""}">${items}</div>
+    <div style="display:flex; gap:0.5rem; justify-content:flex-start; margin-top:1rem;">
+      <button class="btn btn-primary" onclick="savePermissionsEditor('${escapeHtml(String(u.id))}')">💾 حفظ</button>
+      <button class="btn btn-outline-brown" onclick="closePermOverlay()">إلغاء</button>
+    </div>`);
+};
+
+window.savePermissionsEditor = async function (userId) {
+  if (permRealRole() !== "admin" || isRestrictedAdmin()) return;
+  const users = window.appStore?.users || [];
+  const u = users.find((x) => String(x.id) === String(userId));
+  if (!u) return;
+  const isAdm = u.role === "admin";
+  const perms = { v: 1 };
+  PERM_DEFS.forEach((d) => {
+    const el = document.getElementById(`perm-${d.key}`);
+    if (!el) return;
+    perms[d.key] = d.levels ? el.value || false : Boolean(el.checked);
+  });
+  let value = perms;
+  if (isAdm) {
+    const mode = document.querySelector('input[name="perm-mode"]:checked')?.value || "full";
+    if (mode === "full") value = null;
+    else {
+      perms.restricted = true;
+      const fullAdmins = users.filter(
+        (x) =>
+          x.role === "admin" &&
+          x.status !== "suspended" &&
+          String(x.id) !== String(u.id) &&
+          !(x.perms && x.perms.restricted),
+      );
+      if (!fullAdmins.length) {
+        alert("⚠️ لا بد أن يبقى مدير واحد كامل الصلاحيات على الأقل.");
+        return;
+      }
+    }
+  } else if (!PERM_DEFS.some((d) => permValueGranted(perms[d.key]))) {
+    value = null;
+  }
+  const ok = await saveToCloud("users", u.id, { id: u.id, perms: value });
+  if (ok === false) return;
+  u.perms = value;
+  if (typeof saveLocalStore === "function") saveLocalStore();
+  closePermOverlay();
+  renderPermissionsView();
+  alert("✅ تم حفظ الصلاحيات. تصل لجهاز صاحبها تلقائياً.");
+};
+
+// حساب مدير جديد (مثلاً: مدير المجمع داخل برنامج الدار ليكون له كامل الصلاحيات فيه)
+window.openAddAdminAccount = function () {
+  if (permRealRole() !== "admin" || isRestrictedAdmin()) return;
+  permOverlay(`
+    <h3 style="margin:0 0 0.6rem; font-weight:900;">➕ حساب مدير جديد</h3>
+    <div class="text-muted" style="font-size:0.85rem; margin-bottom:0.8rem;">له كامل الصلاحيات، ويمكنك تقييده بعد ذلك من هذه الصفحة.</div>
+    <div class="form-group"><label>الاسم</label><input id="new-admin-name" class="form-control" /></div>
+    <div class="form-group"><label>اسم المستخدم (رقم الجوال أو الهوية)</label><input id="new-admin-username" class="form-control" inputmode="numeric" /></div>
+    <div class="form-group"><label>كلمة المرور (4 أحرف على الأقل)</label><input id="new-admin-pass" class="form-control" /></div>
+    <div style="display:flex; gap:0.5rem; margin-top:0.8rem;">
+      <button class="btn btn-primary" onclick="saveNewAdminAccount()">💾 إضافة</button>
+      <button class="btn btn-outline-brown" onclick="closePermOverlay()">إلغاء</button>
+    </div>`);
+};
+
+window.saveNewAdminAccount = async function () {
+  if (permRealRole() !== "admin" || isRestrictedAdmin()) return;
+  const name = (document.getElementById("new-admin-name")?.value || "").trim();
+  const username = (document.getElementById("new-admin-username")?.value || "").trim();
+  const pass = (document.getElementById("new-admin-pass")?.value || "").trim();
+  if (!name || !username || pass.length < 4) {
+    alert("⚠️ اكتب الاسم واسم المستخدم وكلمة مرور من 4 أحرف على الأقل.");
+    return;
+  }
+  if (pass === "1234" || pass === "1111") {
+    alert("⚠️ اختر كلمة مرور غير 1234 و1111.");
+    return;
+  }
+  const users = window.appStore?.users || [];
+  if (users.some((x) => String(x.username || "") === username && x.status !== "deleted")) {
+    alert("⚠️ اسم المستخدم مستعمل لحساب آخر.");
+    return;
+  }
+  const rec = {
+    id: "u_admin_" + Date.now(),
+    name,
+    role: "admin",
+    username,
+    pass,
+    phone: /^05\d{8}$/.test(username) ? username : "",
+    status: "active",
+    createdAt: Date.now(),
+  };
+  const ok = await saveToCloud("users", rec.id, rec);
+  if (ok === false) return;
+  if (!users.some((x) => x.id === rec.id)) users.push(rec);
+  if (typeof saveLocalStore === "function") saveLocalStore();
+  closePermOverlay();
+  renderPermissionsView();
+  alert("✅ تمت إضافة الحساب.");
 };
