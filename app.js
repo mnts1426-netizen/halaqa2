@@ -4509,7 +4509,6 @@ window.renderPermissionsView = function () {
           <h2 style="font-size:1.4rem; font-weight:800; color:var(--primary-brown); margin:0;">🔐 الصلاحيات</h2>
           <small class="text-muted">حدد لكل شخص ما يفتحه ويعمله. من لا تعطيه شيئاً يبقى على وضعه المعتاد.</small>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="openAddAdminAccount()">➕ حساب مدير جديد</button>
       </div>
       <div class="table-responsive">
         <table class="data-table">
@@ -4625,6 +4624,7 @@ window.savePermissionsEditor = async function (userId) {
 
 // حساب مدير جديد (مثلاً: مدير المجمع داخل برنامج الدار ليكون له كامل الصلاحيات فيه)
 window.openAddAdminAccount = function () {
+  return; // إضافة حساب مدير موقوفة مؤقتاً حتى إصلاح ثغرتها
   if (permRealRole() !== "admin" || isRestrictedAdmin()) return;
   permOverlay(`
     <h3 style="margin:0 0 0.6rem; font-weight:900;">➕ حساب مدير جديد</h3>
@@ -4639,6 +4639,7 @@ window.openAddAdminAccount = function () {
 };
 
 window.saveNewAdminAccount = async function () {
+  return; // إضافة حساب مدير موقوفة مؤقتاً حتى إصلاح ثغرتها
   if (permRealRole() !== "admin" || isRestrictedAdmin()) return;
   const name = (document.getElementById("new-admin-name")?.value || "").trim();
   const username = (document.getElementById("new-admin-username")?.value || "").trim();
